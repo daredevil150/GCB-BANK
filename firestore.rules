@@ -1,0 +1,575 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitive helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'balhassan150@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidAccountNumber(num) {
+      return num is string && num.size() >= 10 && num.size() <= 24
+        && num.matches('^(WEB-[A-Z]{3}-[0-9]{4,8}|[0-9]{10,16})$');
+    }
+
+    // Entity validation blueprints
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 5 && data.email.size() <= 180
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCustomerDocument(data) {
+      return data.keys().hasAll([
+          'title', 'category', 'summary', 'sizeLabel',
+          'mimeType', 'fileUrl', 'storagePath', 'uploadedBy', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'category', 'summary', 'sizeLabel',
+          'mimeType', 'fileUrl', 'storagePath', 'uploadedBy', 'createdAt'
+        ])
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.category in ['Tariffs & Fees', 'Account Forms', 'Business & Trade', 'Legal & Governance']
+        && data.summary is string && data.summary.size() >= 10 && data.summary.size() <= 400
+        && data.sizeLabel is string && data.sizeLabel.size() >= 3 && data.sizeLabel.size() <= 40
+        && data.mimeType == 'application/pdf'
+        && data.fileUrl is string && data.fileUrl.size() >= 12 && data.fileUrl.size() <= 600
+        && data.fileUrl.matches('^https://.*$')
+        && data.storagePath is string && data.storagePath.size() >= 12 && data.storagePath.size() <= 240
+        && data.storagePath.matches('^documents/[a-zA-Z0-9_\\-]+/[a-zA-Z0-9_\\-]+\\.pdf$')
+        && isValidId(data.uploadedBy)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidCustomerInquiry(data) {
+      return data.keys().hasAll([
+          'userId', 'customerName', 'subject', 'branchCity',
+          'message', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'customerName', 'subject', 'branchCity',
+          'message', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100
+        && data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 120
+        && data.branchCity is string && data.branchCity.size() >= 2 && data.branchCity.size() <= 60
+        && data.message is string && data.message.size() >= 10 && data.message.size() <= 1000
+        && data.status in ['open', 'in_review', 'resolved']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerProfile(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'fullName', 'birthdate', 'faceVerified',
+          'faceVerifiedAt', 'ghanaCardNumber', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'fullName', 'birthdate', 'faceVerified',
+          'faceVerifiedAt', 'ghanaCardNumber', 'phoneNumber', 'startupAccountNumber', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80
+        && data.birthdate is string && data.birthdate.size() == 10 && data.birthdate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.faceVerified is bool && data.faceVerified == true
+        && data.faceVerifiedAt is timestamp
+        && data.ghanaCardNumber is string && data.ghanaCardNumber.size() >= 13 && data.ghanaCardNumber.size() <= 20
+        && data.ghanaCardNumber.matches('^GHA-[0-9]{9}-[0-9]$')
+        && (!('phoneNumber' in data) || (data.phoneNumber is string && data.phoneNumber.size() >= 9 && data.phoneNumber.size() <= 20 && data.phoneNumber.matches('^[+0-9][0-9]{8,18}$')))
+        && (!('startupAccountNumber' in data) || isValidAccountNumber(data.startupAccountNumber))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserBookmark(data, userId) {
+      return data.keys().hasAll(['userId', 'branchId', 'branchName', 'createdAt'])
+        && data.keys().hasOnly(['userId', 'branchId', 'branchName', 'note', 'createdAt'])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && isValidId(data.branchId)
+        && data.branchName is string && data.branchName.size() >= 3 && data.branchName.size() <= 140
+        && (!('note' in data) || (data.note is string && data.note.size() <= 200))
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAppStoreConfig(data) {
+      return data.keys().hasAll(['appId', 'googlePlayUrl', 'appStoreUrl', 'versionNote', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['appId', 'googlePlayUrl', 'appStoreUrl', 'versionNote', 'updatedBy', 'updatedAt'])
+        && data.appId in ['gcb-mobile', 'g-money']
+        && data.googlePlayUrl is string
+        && data.googlePlayUrl.size() >= 35
+        && data.googlePlayUrl.size() <= 300
+        && data.googlePlayUrl.matches('^https://play\\.google\\.com/store/apps/.*$')
+        && data.appStoreUrl is string
+        && data.appStoreUrl.size() >= 25
+        && data.appStoreUrl.size() <= 300
+        && data.appStoreUrl.matches('^https://apps\\.apple\\.com/.*$')
+        && data.versionNote is string
+        && data.versionNote.size() >= 3
+        && data.versionNote.size() <= 120
+        && isValidId(data.updatedBy)
+        && data.updatedBy == request.auth.uid
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidServiceControl(data) {
+      return data.keys().hasAll([
+          'controlId', 'momoPaused', 'momoPauseReason',
+          'bannerEnabled', 'bannerTitle', 'bannerMessage',
+          'bannerSeverity', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'controlId', 'momoPaused', 'momoPauseReason',
+          'bannerEnabled', 'bannerTitle', 'bannerMessage',
+          'bannerSeverity', 'updatedBy', 'updatedAt'
+        ])
+        && data.controlId == 'banking_status'
+        && data.momoPaused is bool
+        && data.momoPauseReason is string && data.momoPauseReason.size() <= 240
+        && data.bannerEnabled is bool
+        && data.bannerTitle is string && data.bannerTitle.size() <= 100
+        && data.bannerMessage is string && data.bannerMessage.size() <= 400
+        && data.bannerSeverity in ['info', 'warning', 'critical']
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWebAccount(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'accountLabel', 'accountType', 'accountNumber',
+          'currency', 'balance', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'ownerName', 'accountLabel', 'accountType', 'accountNumber',
+          'currency', 'balance', 'verificationStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80))
+        && data.accountLabel is string && data.accountLabel.size() >= 2 && data.accountLabel.size() <= 60
+        && data.accountType in ['Standard Savings', 'Flexsave', 'Current Account', 'Link2Home Diaspora']
+        && isValidAccountNumber(data.accountNumber)
+        && data.currency in ['GHS', 'USD', 'GBP', 'EUR']
+        && (data.balance is int || data.balance is float)
+        && data.balance >= 0 && data.balance <= 10000000
+        && (!('verificationStatus' in data) || data.verificationStatus in ['pending', 'verified', 'rejected'])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWebTransaction(data, userId) {
+      return data.keys().hasAll([
+          'userId', 'accountId', 'accountLabel', 'direction',
+          'channel', 'counterparty', 'currency', 'amount',
+          'reference', 'note', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'userId', 'accountId', 'accountLabel', 'direction',
+          'channel', 'counterparty', 'currency', 'amount',
+          'reference', 'note', 'transferType', 'recipientBank',
+          'recipientAccount', 'routingCode', 'senderAccountNumber',
+          'fee', 'balanceAfter', 'status', 'createdAt'
+        ])
+        && isValidId(data.userId)
+        && data.userId == userId
+        && isValidId(data.accountId)
+        && data.accountLabel is string && data.accountLabel.size() >= 2 && data.accountLabel.size() <= 60
+        && data.direction in ['send', 'receive']
+        && data.channel in [
+          'GCB Instant',
+          'G-Money',
+          'PAPSS Cross-Border',
+          'WorldRemit / Remitly',
+          'SWIFT Wire',
+          'Account Deposit',
+          'Admin Adjustment'
+        ]
+        && data.counterparty is string && data.counterparty.size() >= 2 && data.counterparty.size() <= 80
+        && data.currency in ['GHS', 'USD', 'GBP', 'EUR']
+        && (data.amount is int || data.amount is float)
+        && data.amount > 0 && data.amount <= 1000000
+        && data.reference is string && data.reference.size() >= 8 && data.reference.size() <= 32
+        && data.reference.matches('^TXN-[A-Z0-9]+$')
+        && data.note is string && data.note.size() <= 140
+        && (!('transferType' in data) || (data.transferType is string && data.transferType.size() >= 2 && data.transferType.size() <= 48))
+        && (!('recipientBank' in data) || (data.recipientBank is string && data.recipientBank.size() >= 2 && data.recipientBank.size() <= 80))
+        && (!('recipientAccount' in data) || (data.recipientAccount is string && data.recipientAccount.size() >= 4 && data.recipientAccount.size() <= 40))
+        && (!('routingCode' in data) || (data.routingCode is string && data.routingCode.size() >= 2 && data.routingCode.size() <= 32))
+        && (!('senderAccountNumber' in data) || isValidAccountNumber(data.senderAccountNumber))
+        && (!('fee' in data) || ((data.fee is int || data.fee is float) && data.fee >= 0 && data.fee <= 50000))
+        && (!('balanceAfter' in data) || ((data.balanceAfter is int || data.balanceAfter is float) && data.balanceAfter >= 0 && data.balanceAfter <= 10000000))
+        && (!('status' in data) || data.status in ['completed', 'pending', 'cancelled'])
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDirectoryEntry(data, accountNumber) {
+      return data.keys().hasAll([
+          'accountNumber', 'accountId', 'ownerId', 'ownerName',
+          'accountLabel', 'accountType', 'currency', 'verificationStatus', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'accountNumber', 'accountId', 'ownerId', 'ownerName',
+          'accountLabel', 'accountType', 'currency', 'verificationStatus', 'updatedAt'
+        ])
+        && isValidAccountNumber(data.accountNumber)
+        && data.accountNumber == accountNumber
+        && isValidId(data.accountId)
+        && isValidId(data.ownerId)
+        && data.ownerName is string && data.ownerName.size() >= 2 && data.ownerName.size() <= 80
+        && data.accountLabel is string && data.accountLabel.size() >= 2 && data.accountLabel.size() <= 60
+        && data.accountType in ['Standard Savings', 'Flexsave', 'Current Account', 'Link2Home Diaspora']
+        && data.currency in ['GHS', 'USD', 'GBP', 'EUR']
+        && data.verificationStatus in ['pending', 'verified', 'rejected']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGcbTransfer(data, transferId) {
+      return data.keys().hasAll([
+          'transferId', 'senderUid', 'senderName', 'senderAccountId', 'senderAccountNumber',
+          'recipientUid', 'recipientAccountId', 'recipientAccountNumber', 'recipientName',
+          'currency', 'amount', 'reference', 'note', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'transferId', 'senderUid', 'senderName', 'senderAccountId', 'senderAccountNumber',
+          'recipientUid', 'recipientAccountId', 'recipientAccountNumber', 'recipientName',
+          'currency', 'amount', 'reference', 'note', 'status', 'createdAt', 'creditedAt'
+        ])
+        && isValidId(data.transferId)
+        && data.transferId == transferId
+        && isValidId(data.senderUid)
+        && data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 80
+        && isValidId(data.senderAccountId)
+        && isValidAccountNumber(data.senderAccountNumber)
+        && isValidId(data.recipientUid)
+        && isValidId(data.recipientAccountId)
+        && isValidAccountNumber(data.recipientAccountNumber)
+        && data.recipientName is string && data.recipientName.size() >= 2 && data.recipientName.size() <= 80
+        && data.currency in ['GHS', 'USD', 'GBP', 'EUR']
+        && (data.amount is int || data.amount is float)
+        && data.amount > 0 && data.amount <= 1000000
+        && data.reference is string && data.reference.size() >= 8 && data.reference.size() <= 32
+        && data.reference.matches('^TXN-[A-Z0-9]+$')
+        && data.note is string && data.note.size() <= 140
+        && data.status in ['pending', 'credited']
+        && data.createdAt is timestamp
+        && (!('creditedAt' in data) || data.creditedAt is timestamp);
+    }
+
+    // Verified admins registry
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminId)
+        && isAdmin()
+        && isValidAdminRecord(incoming())
+        && incoming().uid == adminId
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(adminId) && isAdmin();
+    }
+
+    // Public PDF Document & Tariff Library (admin-only publishing, strictly PDF-only)
+    match /documents/{documentId} {
+      allow get: if isValidId(documentId);
+      allow list: if true;
+      allow create: if isValidId(documentId)
+        && isAdmin()
+        && isValidCustomerDocument(incoming())
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(documentId)
+        && isAdmin()
+        && isValidCustomerDocument(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().uploadedBy == existing().uploadedBy
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'summary']);
+      allow delete: if isValidId(documentId) && isAdmin();
+    }
+
+    // Public App Store & Google Play Store links (admin-only updates, domain-allowlisted)
+    match /app_links/{appId} {
+      allow get: if isValidId(appId);
+      allow list: if true;
+      allow create: if isValidId(appId)
+        && appId in ['gcb-mobile', 'g-money']
+        && isAdmin()
+        && isValidAppStoreConfig(incoming())
+        && incoming().appId == appId
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(appId)
+        && appId in ['gcb-mobile', 'g-money']
+        && isAdmin()
+        && isValidAppStoreConfig(incoming())
+        && incoming().appId == existing().appId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['googlePlayUrl', 'appStoreUrl', 'versionNote', 'updatedBy', 'updatedAt']);
+      allow delete: if isValidId(appId) && isAdmin();
+    }
+
+    // Publicly readable Banking Service Controls (MoMo pause & Maintenance Statement Banner)
+    match /service_controls/{controlId} {
+      allow get: if isValidId(controlId);
+      allow list: if true;
+      allow create: if isValidId(controlId)
+        && controlId == 'banking_status'
+        && isAdmin()
+        && isValidServiceControl(incoming())
+        && incoming().controlId == controlId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(controlId)
+        && controlId == 'banking_status'
+        && isAdmin()
+        && isValidServiceControl(incoming())
+        && incoming().controlId == existing().controlId
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(controlId) && isAdmin();
+    }
+
+    // Owner-isolated customer inquiries
+    match /inquiries/{inquiryId} {
+      allow get: if isValidId(inquiryId)
+        && isVerifiedUser()
+        && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser()
+        && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isValidId(inquiryId)
+        && isVerifiedUser()
+        && isValidCustomerInquiry(incoming())
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(inquiryId)
+        && isVerifiedUser()
+        && isValidCustomerInquiry(incoming())
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            existing().userId == request.auth.uid
+            && existing().status != 'resolved'
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['subject', 'branchCity', 'message', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(inquiryId)
+        && isVerifiedUser()
+        && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // Owner-isolated GCB sign-up enrollment profile (PII: birthdate, phoneNumber, Ghana Card, face verification)
+    match /users/{userId}/profile/{profileId} {
+      allow get: if isValidId(userId) && isValidId(profileId) && (isOwner(userId) || isAdmin());
+      allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create: if isValidId(userId)
+        && profileId == 'enrollment'
+        && isOwner(userId)
+        && isValidCustomerProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && profileId == 'enrollment'
+        && (isOwner(userId) || isAdmin())
+        && isValidCustomerProfile(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'fullName', 'birthdate', 'phoneNumber', 'faceVerified', 'faceVerifiedAt',
+          'ghanaCardNumber', 'startupAccountNumber', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isValidId(profileId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Owner-isolated branch bookmarks
+    match /users/{userId}/bookmarks/{bookmarkId} {
+      allow get: if isValidId(userId) && isValidId(bookmarkId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId);
+      allow create: if isValidId(userId)
+        && isValidId(bookmarkId)
+        && isOwner(userId)
+        && isValidUserBookmark(incoming(), userId)
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidId(bookmarkId)
+        && isOwner(userId)
+        && isValidUserBookmark(incoming(), userId)
+        && incoming().createdAt == existing().createdAt
+        && incoming().userId == existing().userId
+        && incoming().branchId == existing().branchId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['note']);
+      allow delete: if isValidId(userId) && isValidId(bookmarkId) && isOwner(userId);
+    }
+
+    // Owner-isolated and admin-managed web accounts
+    match /users/{userId}/web_accounts/{accountId} {
+      allow get: if isValidId(userId) && isValidId(accountId) && (isOwner(userId) || isAdmin());
+      allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create: if isValidId(userId)
+        && isValidId(accountId)
+        && isOwner(userId)
+        && isValidWebAccount(incoming(), userId)
+        && (!('verificationStatus' in incoming()) || incoming().verificationStatus == 'pending')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidId(accountId)
+        && isValidWebAccount(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().accountType == existing().accountType
+        && incoming().accountNumber == existing().accountNumber
+        && incoming().currency == existing().currency
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['accountLabel', 'ownerName', 'balance', 'verificationStatus', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['accountLabel', 'ownerName', 'balance', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isValidId(accountId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Owner-isolated and admin-writable web transactions (atomic link to WebAccount)
+    match /users/{userId}/web_transactions/{transactionId} {
+      allow get: if isValidId(userId) && isValidId(transactionId) && (isOwner(userId) || isAdmin());
+      allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create: if isValidId(userId)
+        && isValidId(transactionId)
+        && (isOwner(userId) || isAdmin())
+        && isValidWebTransaction(incoming(), userId)
+        && (!('status' in incoming()) || incoming().status in ['completed', 'pending'] || isAdmin())
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(userId)/web_accounts/$(incoming().accountId))
+        && getAfter(/databases/$(database)/documents/users/$(userId)/web_accounts/$(incoming().accountId)).data.currency == incoming().currency;
+      allow update: if isValidId(userId)
+        && isValidId(transactionId)
+        && isAdmin()
+        && isValidWebTransaction(incoming(), userId)
+        && incoming().userId == existing().userId
+        && incoming().accountId == existing().accountId
+        && incoming().accountLabel == existing().accountLabel
+        && incoming().direction == existing().direction
+        && incoming().channel == existing().channel
+        && incoming().counterparty == existing().counterparty
+        && incoming().currency == existing().currency
+        && incoming().amount == existing().amount
+        && incoming().reference == existing().reference
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'note']);
+      allow delete: if isValidId(userId) && isValidId(transactionId) && (isOwner(userId) || isAdmin());
+    }
+
+    // Non-PII GCB Account Directory (verified user single-get lookup; admin list & status updates)
+    match /gcb_account_directory/{accountNumber} {
+      allow get: if isValidId(accountNumber) && isVerifiedUser();
+      allow list: if isAdmin();
+      allow create: if isValidId(accountNumber)
+        && isValidDirectoryEntry(incoming(), accountNumber)
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(incoming().ownerId)
+            && incoming().verificationStatus == 'pending'
+            && existsAfter(/databases/$(database)/documents/users/$(incoming().ownerId)/web_accounts/$(incoming().accountId))
+          )
+        );
+      allow update: if isValidId(accountNumber)
+        && isValidDirectoryEntry(incoming(), accountNumber)
+        && incoming().accountNumber == existing().accountNumber
+        && incoming().accountId == existing().accountId
+        && incoming().ownerId == existing().ownerId
+        && incoming().accountType == existing().accountType
+        && incoming().currency == existing().currency
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'accountLabel', 'verificationStatus', 'updatedAt'])) ||
+          (isOwner(existing().ownerId) && incoming().verificationStatus == existing().verificationStatus && incoming().diff(existing()).affectedKeys().hasOnly(['ownerName', 'accountLabel', 'updatedAt']))
+        );
+      allow delete: if isValidId(accountNumber) && (isOwner(existing().ownerId) || isAdmin());
+    }
+
+    // Cross-user GCB-to-GCB transfer vouchers
+    match /gcb_transfers/{transferId} {
+      allow get: if isValidId(transferId)
+        && isVerifiedUser()
+        && (existing().senderUid == request.auth.uid || existing().recipientUid == request.auth.uid || isAdmin());
+      allow list: if isVerifiedUser()
+        && (resource.data.senderUid == request.auth.uid || resource.data.recipientUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(transferId)
+        && isVerifiedUser()
+        && isValidGcbTransfer(incoming(), transferId)
+        && incoming().senderUid == request.auth.uid
+        && incoming().status == 'pending'
+        && !('creditedAt' in incoming())
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/web_accounts/$(incoming().senderAccountId));
+      allow update: if isValidId(transferId)
+        && isVerifiedUser()
+        && isValidGcbTransfer(incoming(), transferId)
+        && existing().status == 'pending'
+        && incoming().status == 'credited'
+        && incoming().transferId == existing().transferId
+        && incoming().senderUid == existing().senderUid
+        && incoming().senderName == existing().senderName
+        && incoming().senderAccountId == existing().senderAccountId
+        && incoming().senderAccountNumber == existing().senderAccountNumber
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().recipientAccountId == existing().recipientAccountId
+        && incoming().recipientAccountNumber == existing().recipientAccountNumber
+        && incoming().recipientName == existing().recipientName
+        && incoming().currency == existing().currency
+        && incoming().amount == existing().amount
+        && incoming().reference == existing().reference
+        && incoming().note == existing().note
+        && incoming().createdAt == existing().createdAt
+        && incoming().creditedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'creditedAt'])
+        && (
+          isAdmin() || (
+            request.auth.uid == existing().recipientUid
+            && existsAfter(/databases/$(database)/documents/users/$(existing().recipientUid)/web_accounts/$(existing().recipientAccountId))
+          )
+        );
+      allow delete: if isValidId(transferId) && isAdmin();
+    }
+  }
+}

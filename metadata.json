@@ -1,0 +1,8 @@
+{
+  "name": "GCB Bank PLC — Personal, Business & Digital Banking",
+  "description": "GCB Bank PLC digital banking showcase featuring Personal and Business accounts, G-Money, Trades & Payments, Fee Notices, Branch Locator, and GCB Mobile App downloads.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

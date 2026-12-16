@@ -1,0 +1,26 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Deny all access by default
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    // Public PDF Document & Tariff Library (PDF-only, max 10MB, verified admin write only)
+    match /documents/{documentId}/{fileName} {
+      allow read: if true;
+      allow write: if request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'balhassan150@gmail.com'
+        && documentId.matches('^[a-zA-Z0-9_\\-]+$')
+        && fileName.matches('^[a-zA-Z0-9_\\-]+\\.pdf$')
+        && request.resource != null
+        && request.resource.contentType == 'application/pdf'
+        && request.resource.size <= 10 * 1024 * 1024;
+      allow delete: if request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'balhassan150@gmail.com';
+    }
+  }
+}
