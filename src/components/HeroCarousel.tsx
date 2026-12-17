@@ -7,7 +7,6 @@ import {
   ChevronLeft,
   ChevronRight,
   Cloud,
-  Download,
   Globe,
   IdCard,
   Menu,
@@ -41,7 +40,8 @@ interface HeroCarouselProps {
   onNavigate: (sectionId: string) => void;
   onOpenSidebar: (initialExpandedId?: string) => void;
   onOpenSearch: () => void;
-  onOpenBankingLogin: () => void;
+  onOpenBankingLogin: (customerName?: string) => void;
+  isLoggedIn?: boolean;
   accounts: SandboxAccount[];
   customerProfile: GcbCustomerProfile | null;
   isSignedUpWithGcb: boolean;
@@ -102,9 +102,9 @@ const ACCOUNT_OPTIONS: Array<{
     label: 'Flexsave',
     tagline: 'Goal-based flexible savings built for target milestones and emergencies.',
     requirements: [
-      'Official onboarding: Valid NIA Ghana Card',
+      'Valid NIA Ghana Card (GHA-XXXXXXXXX-X)',
       'Active Ghana mobile phone number for OTP alerts',
-      'In-app selfie verification inside GCB Mobile App',
+      'Live selfie verification online or inside GCB Mobile App',
     ],
     highlights: [
       'Higher tiered savings yields',
@@ -117,7 +117,7 @@ const ACCOUNT_OPTIONS: Array<{
     label: 'Current Account',
     tagline: 'Full transactional salary and personal current account with cheque & SWIFT access.',
     requirements: [
-      'Official onboarding: Valid NIA Ghana Card',
+      'Valid NIA Ghana Card (GHA-XXXXXXXXX-X)',
       'Proof of residential address (utility bill or GhanaPost GPS)',
       'Employment or income reference for salary advances',
     ],
@@ -132,9 +132,9 @@ const ACCOUNT_OPTIONS: Array<{
     label: 'Link2Home Diaspora',
     tagline: 'Save and invest back home in Ghana securely from anywhere in the world.',
     requirements: [
-      'Official onboarding: Valid Ghana Card or Ghanaian Passport',
+      'Valid Ghana Card or Ghanaian Passport',
       'Proof of overseas residential address',
-      'Remote onboarding via official GCB Mobile App or Diaspora Desk',
+      'Remote onboarding via GCB Mobile App or Diaspora Desk',
     ],
     highlights: [
       'Direct inward remittances into GHS, USD, GBP, or EUR',
@@ -151,6 +151,7 @@ export function HeroCarousel({
   onOpenSidebar,
   onOpenSearch,
   onOpenBankingLogin,
+  isLoggedIn = false,
   accounts,
   customerProfile,
   isSignedUpWithGcb,
@@ -207,6 +208,7 @@ export function HeroCarousel({
         accountType: selectedOption.label,
         currency,
         openingBalance: 0,
+        ownerName: customerProfile?.fullName,
       });
       setCreatedResult(created);
       setAccountLabel('');
@@ -325,7 +327,7 @@ export function HeroCarousel({
                 <div className="flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 sm:gap-3 w-full sm:w-auto">
                   <button
                     type="button"
-                    onClick={onOpenBankingLogin}
+                    onClick={() => onOpenBankingLogin()}
                     className={`w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 ${
                       isDarkSlide
                         ? 'bg-[#F5B316] text-neutral-950 hover:bg-[#E0A10B] focus-visible:ring-white'
@@ -333,7 +335,7 @@ export function HeroCarousel({
                     }`}
                   >
                     <Smartphone className="w-4 h-4" aria-hidden="true" />
-                    <span>Mobile Banking Login</span>
+                    <span>{isLoggedIn ? 'Open Banking Dashboard' : 'Mobile Banking Login'}</span>
                   </button>
 
                   <button
@@ -367,23 +369,27 @@ export function HeroCarousel({
                   >
                     <ChevronLeft className="w-5 h-5" />
                   </button>
-                  <div className="flex items-center gap-1.5 px-1" aria-label="Slide indicators">
+                  <div className="flex items-center gap-0.5 px-1" aria-label="Slide indicators">
                     {HERO_SLIDES.map((s, idx) => (
                       <button
                         key={s.id}
                         type="button"
                         onClick={() => setActiveIndex(idx)}
                         aria-label={`Go to slide ${idx + 1}: ${s.headline}`}
-                        className={`h-2.5 rounded-full transition-all ${
-                          idx === activeIndex
-                            ? isDarkSlide
-                              ? 'w-7 bg-[#F5B316]'
-                              : 'w-7 bg-neutral-950'
-                            : isDarkSlide
-                            ? 'w-2.5 bg-white/35 hover:bg-white/60'
-                            : 'w-2.5 bg-neutral-950/30 hover:bg-neutral-950/50'
-                        }`}
-                      />
+                        className="min-h-[36px] min-w-[28px] px-1 flex items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-950"
+                      >
+                        <span
+                          className={`block h-2.5 rounded-full transition-all ${
+                            idx === activeIndex
+                              ? isDarkSlide
+                                ? 'w-7 bg-[#F5B316]'
+                                : 'w-7 bg-neutral-950'
+                              : isDarkSlide
+                              ? 'w-2.5 bg-white/35 hover:bg-white/60'
+                              : 'w-2.5 bg-neutral-950/30 hover:bg-neutral-950/50'
+                          }`}
+                        />
+                      </button>
                     ))}
                   </div>
                   <button
@@ -408,7 +414,7 @@ export function HeroCarousel({
         {accountPanelOpen && (
           <div
             id="hero-account-creation"
-            className="scroll-mt-16 sm:scroll-mt-20 mt-4 rounded-xl border border-neutral-200 bg-neutral-50 p-4 sm:p-6"
+            className="scroll-mt-16 sm:scroll-mt-20 mt-4 rounded-xl border border-neutral-200 bg-white p-4 sm:p-6"
           >
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3.5 pb-4 border-b border-neutral-200">
               <div className="flex items-start justify-between gap-3">
@@ -603,11 +609,11 @@ export function HeroCarousel({
                       </p>
                       <button
                         type="button"
-                        onClick={onOpenBankingLogin}
+                        onClick={() => onOpenBankingLogin(customerProfile?.fullName)}
                         className="min-h-[36px] inline-flex items-center gap-1.5 font-semibold text-neutral-950 underline underline-offset-2"
                       >
                         <Smartphone className="w-3.5 h-3.5" />
-                        <span>Log In to Open Mobile Banking Dashboard</span>
+                        <span>Open Mobile Banking Dashboard</span>
                       </button>
                     </div>
                   )}
@@ -623,20 +629,20 @@ export function HeroCarousel({
                     </button>
                     <button
                       type="button"
-                      onClick={onOpenBankingLogin}
+                      onClick={() => onOpenBankingLogin(customerProfile?.fullName)}
                       className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-semibold rounded-lg transition-colors whitespace-nowrap"
                     >
                       <Smartphone className="w-3.5 h-3.5 text-[#F5B316]" />
-                      <span>Banking Login</span>
+                      <span>{isLoggedIn ? 'Banking Dashboard' : 'Banking Login'}</span>
                     </button>
                   </div>
                 </form>
               )}
 
               {/* Right Column: Tier Details + Active Web Accounts List */}
-              <div className="lg:col-span-7 space-y-4">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="bg-white border border-neutral-200 rounded-lg p-4">
+              <div className="lg:col-span-7 space-y-5 lg:pl-2">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 pb-5 border-b border-neutral-200">
+                  <div>
                     <p className="text-xs font-semibold text-neutral-500 uppercase tracking-wider">
                       Official Channel Requirements
                     </p>
@@ -651,7 +657,7 @@ export function HeroCarousel({
                     </ul>
                   </div>
 
-                  <div className="bg-white border border-neutral-200 rounded-lg p-4 flex flex-col justify-between">
+                  <div className="flex flex-col justify-between md:border-l md:border-neutral-200 md:pl-5">
                     <div>
                       <p className="text-xs font-semibold text-neutral-500 uppercase tracking-wider">
                         Included Benefits
@@ -666,22 +672,22 @@ export function HeroCarousel({
                       </ul>
                     </div>
 
-                    <div className="mt-4 pt-3 border-t border-neutral-100 flex flex-wrap gap-2">
+                    <div className="mt-4 pt-3 border-t border-neutral-100 flex flex-wrap gap-3">
                       <button
                         type="button"
                         onClick={() => onNavigate('app-download')}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-900 hover:underline"
+                        className="min-h-[36px] inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-900 hover:underline"
                       >
                         <Smartphone className="w-3.5 h-3.5 text-[#D97706]" />
                         <span>Official GCB App</span>
                       </button>
-                      <span aria-hidden="true" className="text-neutral-300">
+                      <span aria-hidden="true" className="text-neutral-300 self-center">
                         ·
                       </span>
                       <button
                         type="button"
                         onClick={() => onNavigate('branches')}
-                        className="inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-900 hover:underline"
+                        className="min-h-[36px] inline-flex items-center gap-1.5 text-xs font-semibold text-neutral-900 hover:underline"
                       >
                         <Building2 className="w-3.5 h-3.5 text-[#D97706]" />
                         <span>Find Branch</span>
@@ -691,7 +697,7 @@ export function HeroCarousel({
                 </div>
 
                 {/* Active Web Accounts Summary */}
-                <div className="bg-white border border-neutral-200 rounded-lg p-4">
+                <div>
                   <div className="flex items-center justify-between gap-2 mb-3">
                     <p className="text-xs font-semibold text-neutral-700">
                       Your Web Accounts ({accounts.length})

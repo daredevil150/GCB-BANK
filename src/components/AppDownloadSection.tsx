@@ -393,54 +393,86 @@ export function AppDownloadSection({ appOverrides }: AppDownloadSectionProps) {
                   </button>
                 </div>
 
-                {/* Copyable Direct App Store & Play Store URLs */}
-                <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white/5 border border-white/10">
-                    <span className="text-xs text-neutral-300 truncate font-mono">
-                      Android · Google Play
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyLink(activeApp.googlePlayUrl, 'android')}
-                      className="min-h-[40px] sm:min-h-0 px-2 py-1 inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5B316] hover:text-amber-300 whitespace-nowrap shrink-0"
-                    >
-                      {copiedKey === 'android' ? (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Copy Link</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+                {/* Copyable Direct Android & iOS Download URLs */}
+                {(() => {
+                  const getHostLabel = (url: string, fallback: string) => {
+                    try {
+                      const host = new URL(url).hostname.replace(/^www\./, '');
+                      if (host === 'play.google.com') return 'Google Play';
+                      if (host === 'apps.apple.com') return 'Apple App Store';
+                      return host;
+                    } catch {
+                      return fallback;
+                    }
+                  };
+                  const androidHost = getHostLabel(
+                    activeApp.googlePlayUrl,
+                    'Google Play'
+                  );
+                  const iosHost = getHostLabel(
+                    activeApp.appStoreUrl,
+                    'Apple App Store'
+                  );
+                  return (
+                    <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white/5 border border-white/10">
+                        <span
+                          className="text-xs text-neutral-300 truncate font-mono"
+                          title={activeApp.googlePlayUrl}
+                        >
+                          Android · {androidHost}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyLink(activeApp.googlePlayUrl, 'android')
+                          }
+                          className="min-h-[40px] sm:min-h-0 px-2 py-1 inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5B316] hover:text-amber-300 whitespace-nowrap shrink-0"
+                        >
+                          {copiedKey === 'android' ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy Link</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
 
-                  <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white/5 border border-white/10">
-                    <span className="text-xs text-neutral-300 truncate font-mono">
-                      iOS · Apple App Store
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleCopyLink(activeApp.appStoreUrl, 'ios')}
-                      className="min-h-[40px] sm:min-h-0 px-2 py-1 inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5B316] hover:text-amber-300 whitespace-nowrap shrink-0"
-                    >
-                      {copiedKey === 'ios' ? (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Copied</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Copy Link</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
+                      <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white/5 border border-white/10">
+                        <span
+                          className="text-xs text-neutral-300 truncate font-mono"
+                          title={activeApp.appStoreUrl}
+                        >
+                          iOS · {iosHost}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyLink(activeApp.appStoreUrl, 'ios')
+                          }
+                          className="min-h-[40px] sm:min-h-0 px-2 py-1 inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5B316] hover:text-amber-300 whitespace-nowrap shrink-0"
+                        >
+                          {copiedKey === 'ios' ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" />
+                              <span>Copy Link</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 {/* Capabilities Checklist */}
                 <div className="mt-7 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5">
@@ -548,15 +580,25 @@ export function AppDownloadSection({ appOverrides }: AppDownloadSectionProps) {
                       </div>
                     </div>
 
-                    <div className="px-4 pb-4">
+                    <div className="px-4 pb-4 space-y-2">
                       <a
                         href={activeApp.googlePlayUrl}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="min-h-[44px] flex items-center justify-center w-full text-center py-2.5 bg-neutral-950 hover:bg-neutral-800 text-white text-xs font-semibold rounded-xl transition-colors"
                       >
-                        Open Official Store Page
+                        {override ? 'Download Android App' : 'Open Official Store Page'}
                       </a>
+                      {override && (
+                        <a
+                          href={activeApp.appStoreUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="min-h-[40px] flex items-center justify-center w-full text-center py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-xs font-semibold rounded-xl transition-colors"
+                        >
+                          Download iOS App
+                        </a>
+                      )}
                     </div>
                   </div>
                 </div>

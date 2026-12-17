@@ -133,25 +133,53 @@ export default function App() {
     }
   }, []);
 
-  const handleOpenBankingLogin = useCallback(() => {
-    if (customerSession.loggedIn || sandbox.isCloudSynced) {
-      setActiveView('dashboard');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    setLoginModalOpen(true);
-  }, [customerSession.loggedIn, sandbox.isCloudSynced]);
+  useEffect(() => {
+    if (!activeTopMenuModal) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActiveTopMenuModal(null);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [activeTopMenuModal]);
+
+  const handleOpenBankingLogin = useCallback(
+    (directCustomerName?: string) => {
+      if (directCustomerName && directCustomerName.trim().length >= 2) {
+        setCustomerSession({
+          name: directCustomerName.trim().slice(0, 60),
+          lastLoginLabel: formatLoginTimestamp(),
+          loggedIn: true,
+        });
+        setLoginModalOpen(false);
+        setActiveView('dashboard');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (customerSession.loggedIn || sandbox.isCloudSynced) {
+        setActiveView('dashboard');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      setLoginModalOpen(true);
+    },
+    [customerSession.loggedIn, sandbox.isCloudSynced]
+  );
 
   const handleGoogleLogin = useCallback(async () => {
+    let signedInUser = null;
     if (!sandbox.isCloudSynced) {
-      await sandbox.signInToSync();
+      signedInUser = await sandbox.signInToSync();
+      if (!signedInUser) return;
     }
+    const freshName =
+      sandbox.customerProfile?.fullName ||
+      signedInUser?.displayName ||
+      sandbox.userDisplayName ||
+      (signedInUser?.email ? signedInUser.email.split('@')[0] : '') ||
+      (sandbox.userEmail ? sandbox.userEmail.split('@')[0] : '');
+
     setCustomerSession((prev) => ({
-      name:
-        sandbox.customerProfile?.fullName ||
-        sandbox.userDisplayName ||
-        (sandbox.userEmail ? sandbox.userEmail.split('@')[0] : prev.name) ||
-        'GCB Customer',
+      name: freshName || prev.name || 'GCB Customer',
       lastLoginLabel: formatLoginTimestamp(),
       loggedIn: true,
     }));
@@ -266,6 +294,7 @@ export default function App() {
           onOpenSidebar={handleOpenSidebar}
           onOpenSearch={() => setSearchOpen(true)}
           onOpenBankingLogin={handleOpenBankingLogin}
+          isLoggedIn={isLoggedIn}
           accounts={sandbox.accounts}
           customerProfile={sandbox.customerProfile}
           isSignedUpWithGcb={sandbox.isSignedUpWithGcb}
@@ -275,7 +304,9 @@ export default function App() {
           onDeleteAccount={sandbox.deleteAccount}
           onSelectAccountForTransaction={setSelectedAccountIdForTx}
           isCloudSynced={sandbox.isCloudSynced}
-          onSignInToSync={sandbox.signInToSync}
+          onSignInToSync={async () => {
+            await sandbox.signInToSync();
+          }}
           authBusy={sandbox.authBusy}
         />
 
@@ -297,7 +328,9 @@ export default function App() {
           onResetAccounts={sandbox.resetAccounts}
           isCloudSynced={sandbox.isCloudSynced}
           userEmail={sandbox.userEmail}
-          onSignInToSync={sandbox.signInToSync}
+          onSignInToSync={async () => {
+            await sandbox.signInToSync();
+          }}
           authBusy={sandbox.authBusy}
           loadingAccounts={sandbox.loading}
         />
@@ -319,6 +352,8 @@ export default function App() {
       <SidebarDrawer
         isOpen={sidebarOpen}
         initialExpandedId={sidebarExpandedId}
+        isLoggedIn={isLoggedIn}
+        onOpenBankingLogin={() => handleOpenBankingLogin()}
         onClose={() => setSidebarOpen(false)}
         onNavigate={handleNavigate}
         onSelectTopMenuItem={(item) => setActiveTopMenuModal(item)}

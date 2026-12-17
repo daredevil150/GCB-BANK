@@ -302,15 +302,10 @@ export function TransferSystem({
   }, [initialMomoMode]);
 
   useEffect(() => {
-    if (
-      rail === 'momo' &&
-      momoMode === 'self' &&
-      customerPhone &&
-      !momoPhone.trim()
-    ) {
-      setMomoPhone(customerPhone);
+    if (rail === 'momo' && momoMode === 'self' && customerPhone) {
+      setMomoPhone((prev) => (prev.trim() ? prev : customerPhone));
     }
-  }, [rail, momoMode, customerPhone, momoPhone]);
+  }, [rail, momoMode, customerPhone]);
 
   useEffect(() => {
     if (!prefillRecipient) return;

@@ -10,12 +10,15 @@ import {
   Bell,
   Briefcase,
   Building2,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Clock,
+  Copy,
   CreditCard,
+  Download,
   Eye,
   EyeOff,
   FileText,
@@ -477,10 +480,23 @@ export function MobileBankingDashboard({
     }
   });
   const [historySearch, setHistorySearch] = useState('');
+  const [historyDirectionFilter, setHistoryDirectionFilter] = useState<
+    'all' | 'send' | 'receive'
+  >('all');
   const [copyToast, setCopyToast] = useState<string | null>(null);
+  const [accountCopied, setAccountCopied] = useState(false);
   const [logoFailed, setLogoFailed] = useState(false);
 
   const safeCustomerName = customerName.trim() || 'GCB Customer';
+
+  useEffect(() => {
+    if (!mobileSubpageOpen || detailTxn) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileSubpageOpen(false);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [mobileSubpageOpen, detailTxn]);
 
   const savedBeneficiaries = useMemo<SavedMomoBeneficiary[]>(() => {
     try {
@@ -509,7 +525,7 @@ export function MobileBankingDashboard({
     } catch {
       return DEFAULT_MOMO_BENEFICIARIES;
     }
-  }, [workbench]);
+  }, [workbench, transactions.length]);
 
   useEffect(() => {
     if (!accounts.length) {
@@ -539,15 +555,17 @@ export function MobileBankingDashboard({
 
   const accountTransactions = useMemo(() => {
     if (!activeAccount) return transactions;
-    const matched = transactions.filter((t) => t.accountId === activeAccount.id);
-    return matched.length > 0 ? matched : transactions;
+    return transactions.filter((t) => t.accountId === activeAccount.id);
   }, [transactions, activeAccount]);
 
   const filteredHistory = useMemo(() => {
     const q = historySearch.trim().toLowerCase();
-    if (!q) return transactions;
-    return transactions.filter(
-      (t) =>
+    return transactions.filter((t) => {
+      if (historyDirectionFilter !== 'all' && t.direction !== historyDirectionFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
         t.counterparty.toLowerCase().includes(q) ||
         t.channel.toLowerCase().includes(q) ||
         (t.transferType || '').toLowerCase().includes(q) ||
@@ -555,8 +573,9 @@ export function MobileBankingDashboard({
         (t.recipientAccount || '').toLowerCase().includes(q) ||
         t.reference.toLowerCase().includes(q) ||
         t.note.toLowerCase().includes(q)
-    );
-  }, [transactions, historySearch]);
+      );
+    });
+  }, [transactions, historySearch, historyDirectionFilter]);
 
   const filteredBeneficiaries = useMemo(() => {
     const q = momoSearch.trim().toLowerCase();
@@ -643,6 +662,77 @@ export function MobileBankingDashboard({
     }
   };
 
+  const handleQuickCopyAccountNumber = async () => {
+    if (!activeAccount) return;
+    try {
+      await navigator.clipboard.writeText(activeAccount.accountNumber);
+      setAccountCopied(true);
+      setTimeout(() => setAccountCopied(false), 2000);
+    } catch {
+      // Clipboard blocked in restricted context
+    }
+  };
+
+  const handleExportStatementCsv = (
+    rows: SandboxTransaction[],
+    suffix = 'statement'
+  ) => {
+    if (rows.length === 0) return;
+    const esc = (v: string | number | undefined) => {
+      const s = String(v ?? '');
+      return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const header = [
+      'Date',
+      'Reference',
+      'Direction',
+      'Type',
+      'Counterparty',
+      'Bank / Network',
+      'Destination Account',
+      'Currency',
+      'Amount',
+      'Fee',
+      'Status',
+      'Balance After',
+      'Narration',
+    ];
+    const lines = [
+      header.join(','),
+      ...rows.map((t) =>
+        [
+          new Date(t.createdAtMs).toISOString(),
+          t.reference,
+          t.direction,
+          t.transferType || t.channel,
+          t.counterparty,
+          t.recipientBank || t.channel,
+          t.recipientAccount || '',
+          t.currency,
+          t.amount.toFixed(2),
+          (t.fee ?? 0).toFixed(2),
+          t.status ?? 'completed',
+          typeof t.balanceAfter === 'number' ? t.balanceAfter.toFixed(2) : '',
+          t.note || '',
+        ]
+          .map(esc)
+          .join(',')
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], {
+      type: 'text/csv;charset=utf-8;',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    const accPart = activeAccount ? `-${activeAccount.accountNumber.slice(-4)}` : '';
+    link.download = `gcb-${suffix}${accPart}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
   const handleCreateFreeAccount = async (e: React.FormEvent) => {
     e.preventDefault();
     setAccError(null);
@@ -686,6 +776,24 @@ export function MobileBankingDashboard({
     }
 
     const billTitle = workbench.type === 'tx' ? workbench.title : txChannel;
+    const titleLower = billTitle.toLowerCase();
+    const counterpartyLower = txCounterparty.toLowerCase();
+    let finalNote = txNote.trim();
+
+    if (txDirection === 'send') {
+      if (titleLower.includes('cardless')) {
+        const otp = `${Math.floor(100 + Math.random() * 900)}-${Math.floor(100 + Math.random() * 900)}`;
+        finalNote = `${finalNote ? `${finalNote} · ` : ''}ATM Cash-Out Token: ${otp} (Valid 24h)`;
+      } else if (
+        titleLower.includes('ecg') ||
+        counterpartyLower.includes('ecg')
+      ) {
+        const seg = () => String(Math.floor(1000 + Math.random() * 9000));
+        const meterToken = `${seg()}-${seg()}-${seg()}-${seg()}-${seg()}`;
+        finalNote = `${finalNote ? `${finalNote} · ` : ''}ECG Token: ${meterToken}`;
+      }
+    }
+
     setSubmittingTx(true);
     try {
       const receipt = await onExecuteTransaction({
@@ -694,7 +802,7 @@ export function MobileBankingDashboard({
         channel: txChannel,
         counterparty: txCounterparty,
         amount: parsedAmount,
-        note: txNote,
+        note: finalNote,
         transferType: billTitle,
         recipientBank: txChannel,
         fee: 0,
@@ -1988,6 +2096,24 @@ export function MobileBankingDashboard({
                   </div>
                 </div>
 
+                {/* Quick Amount Presets */}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[10, 20, 50, 100, 200, 500].map((presetAmt) => (
+                    <button
+                      key={presetAmt}
+                      type="button"
+                      onClick={() => setTxAmount(presetAmt.toFixed(2))}
+                      className={`min-h-[36px] px-3 py-1 rounded-xl text-xs font-mono font-semibold border transition-colors ${
+                        Number(txAmount) === presetAmt
+                          ? 'bg-[#43525E] text-white border-[#43525E]'
+                          : 'bg-neutral-50 hover:bg-neutral-100 text-neutral-800 border-neutral-200'
+                      }`}
+                    >
+                      {presetAmt}
+                    </button>
+                  ))}
+                </div>
+
                 <div>
                   <label
                     htmlFor="dash-tx-note"
@@ -2052,6 +2178,13 @@ export function MobileBankingDashboard({
                       {txReceipt.reference} ·{' '}
                       {formatMoney(txReceipt.currency, txReceipt.amount)}
                     </p>
+                    {txReceipt.note &&
+                      (txReceipt.note.includes('Token:') ||
+                        txReceipt.note.includes('ECG Token:')) && (
+                        <p className="p-2.5 rounded-lg bg-white border border-emerald-200 font-mono text-xs font-bold text-neutral-950 break-all">
+                          {txReceipt.note}
+                        </p>
+                      )}
                   </div>
                 )}
 
@@ -2400,7 +2533,7 @@ export function MobileBankingDashboard({
       return wrapSubpageShell(
         'Last 10 Transactions',
         <div className="space-y-4">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="font-display text-lg font-bold text-neutral-950">
                 Last 10 Transactions
@@ -2411,15 +2544,27 @@ export function MobileBankingDashboard({
                   : 'All Accounts'}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() =>
-                openAction({ type: 'gcb-transfer', initialRail: 'receive' })
-              }
-              className="min-h-[38px] px-3 py-1.5 bg-[#F5B316] text-neutral-950 text-xs font-bold rounded-xl"
-            >
-              + Receive
-            </button>
+            <div className="flex items-center gap-2">
+              {latest10.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => handleExportStatementCsv(latest10, 'last-10')}
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-xs font-semibold rounded-xl"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>CSV</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  openAction({ type: 'gcb-transfer', initialRail: 'receive' })
+                }
+                className="min-h-[40px] px-3 py-1.5 bg-[#F5B316] hover:bg-[#E0A10B] text-neutral-950 text-xs font-bold rounded-xl"
+              >
+                + Receive
+              </button>
+            </div>
           </div>
 
           {latest10.length === 0 ? (
@@ -2745,9 +2890,24 @@ export function MobileBankingDashboard({
         return wrapSubpageShell(
           'Transaction History',
           <div className="space-y-3">
-            <h3 className="font-display text-lg font-bold text-neutral-950">
-              Transaction History
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="font-display text-lg font-bold text-neutral-950">
+                Transaction History
+              </h3>
+              {filteredHistory.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleExportStatementCsv(filteredHistory, 'statement')
+                  }
+                  className="min-h-[40px] inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#43525E] hover:bg-[#34414B] text-white text-xs font-semibold rounded-xl"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#F5B316]" />
+                  <span>Export CSV</span>
+                </button>
+              )}
+            </div>
+
             <div className="relative">
               <Search className="w-4 h-4 text-neutral-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
@@ -2755,8 +2915,31 @@ export function MobileBankingDashboard({
                 value={historySearch}
                 onChange={(e) => setHistorySearch(e.target.value)}
                 placeholder="Search recipient, channel, or ref..."
-                className="w-full min-h-[42px] pl-9 pr-3 py-2 bg-white border border-neutral-300 rounded-xl text-xs"
+                className="w-full min-h-[44px] pl-9 pr-3 py-2 bg-white border border-neutral-300 rounded-xl text-xs"
               />
+            </div>
+
+            <div className="grid grid-cols-3 gap-1 p-1 bg-neutral-100 rounded-xl">
+              {(
+                [
+                  { id: 'all', label: 'All' },
+                  { id: 'send', label: 'Outgoing' },
+                  { id: 'receive', label: 'Received' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setHistoryDirectionFilter(opt.id)}
+                  className={`min-h-[38px] rounded-lg text-xs font-semibold transition-colors ${
+                    historyDirectionFilter === opt.id
+                      ? 'bg-white text-neutral-950 shadow-xs'
+                      : 'text-neutral-600 hover:text-neutral-950'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
             </div>
 
             {filteredHistory.length === 0 ? (
@@ -3492,7 +3675,16 @@ export function MobileBankingDashboard({
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => openAction({ type: 'qr' })}
+                        className="w-11 h-11 rounded-full hover:bg-white/10 flex items-center justify-center text-[#F5B316] transition-colors"
+                        aria-label="Open GCB-Pay QR"
+                        title="GCB-Pay QR"
+                      >
+                        <QrCode className="w-5 h-5" />
+                      </button>
                       {onOpenAdminAccounts && (
                         <button
                           type="button"
@@ -3543,28 +3735,46 @@ export function MobileBankingDashboard({
                   <div className="bg-white rounded-2xl shadow-md border border-neutral-100 px-4 py-5 text-center">
                     {activeAccount ? (
                       <>
-                        <div className="flex items-center justify-center gap-3 text-xs sm:text-sm text-neutral-800">
+                        <div className="flex items-center justify-center gap-1.5 sm:gap-2.5 text-xs sm:text-sm text-neutral-800">
                           {accounts.length > 1 && (
                             <button
                               type="button"
                               onClick={() => handleCycleAccount(-1)}
-                              className="w-8 h-8 rounded-full hover:bg-neutral-100 flex items-center justify-center text-neutral-500"
+                              className="w-11 h-11 rounded-full hover:bg-neutral-100 flex items-center justify-center text-neutral-600 shrink-0"
                               aria-label="Previous account"
                             >
                               <ChevronLeft className="w-4 h-4" />
                             </button>
                           )}
-                          <p className="font-medium">
-                            <span>{activeAccount.accountType}</span>
-                            <span className="ml-2.5 font-mono text-neutral-900">
-                              {activeAccount.accountNumber}
+                          <div className="flex flex-wrap items-center justify-center gap-x-2 gap-y-0.5 min-w-0">
+                            <span className="font-medium">
+                              {activeAccount.accountType}
                             </span>
-                          </p>
+                            <button
+                              type="button"
+                              onClick={() => void handleQuickCopyAccountNumber()}
+                              title="Tap to copy account number"
+                              aria-label={`Copy account number ${activeAccount.accountNumber}`}
+                              className="inline-flex items-center gap-1.5 font-mono text-neutral-900 hover:text-[#B45309] min-h-[32px] px-1.5 rounded-lg hover:bg-neutral-100 transition-colors"
+                            >
+                              <span>{activeAccount.accountNumber}</span>
+                              {accountCopied ? (
+                                <Check className="w-3.5 h-3.5 text-emerald-700" />
+                              ) : (
+                                <Copy className="w-3.5 h-3.5 text-neutral-400" />
+                              )}
+                            </button>
+                            {accounts.length > 1 && (
+                              <span className="text-[11px] font-mono text-neutral-400 tabular-nums">
+                                ({accounts.findIndex((a) => a.id === activeAccount.id) + 1}/{accounts.length})
+                              </span>
+                            )}
+                          </div>
                           {accounts.length > 1 && (
                             <button
                               type="button"
                               onClick={() => handleCycleAccount(1)}
-                              className="w-8 h-8 rounded-full hover:bg-neutral-100 flex items-center justify-center text-neutral-500"
+                              className="w-11 h-11 rounded-full hover:bg-neutral-100 flex items-center justify-center text-neutral-600 shrink-0"
                               aria-label="Next account"
                             >
                               <ChevronRight className="w-4 h-4" />
@@ -3572,7 +3782,7 @@ export function MobileBankingDashboard({
                           )}
                         </div>
 
-                        <div className="mt-3 flex items-center justify-center gap-2.5">
+                        <div className="mt-2.5 flex items-center justify-center gap-2.5">
                           <span className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-neutral-950 tabular-nums">
                             {balanceHidden
                               ? `${activeAccount.currency === 'GHS' ? 'GHS' : activeAccount.currency} XXXX.XX`
@@ -3584,7 +3794,7 @@ export function MobileBankingDashboard({
                           <button
                             type="button"
                             onClick={() => setBalanceHidden((prev) => !prev)}
-                            className="w-10 h-10 rounded-full hover:bg-neutral-100 flex items-center justify-center text-neutral-700"
+                            className="w-11 h-11 rounded-full hover:bg-neutral-100 flex items-center justify-center text-neutral-700"
                             aria-label={
                               balanceHidden ? 'Show balance' : 'Hide balance'
                             }
@@ -3612,7 +3822,27 @@ export function MobileBankingDashboard({
                           );
                         })()}
 
-                        <div className="mt-4 flex items-center justify-center gap-10">
+                        <div className="mt-4 grid grid-cols-3 gap-2 max-w-[300px] mx-auto">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openAction({
+                                type: 'gcb-transfer',
+                                initialRail: 'receive',
+                              })
+                            }
+                            className="flex flex-col items-center gap-1.5 group"
+                          >
+                            <span className="w-12 h-12 rounded-full bg-[#F5B316] group-hover:bg-[#E0A10B] flex items-center justify-center text-neutral-950 shadow-xs transition-colors">
+                              <ArrowDownLeft className="w-5 h-5" />
+                            </span>
+                            <span className="text-xs font-medium text-neutral-800 leading-tight">
+                              Deposit /
+                              <br />
+                              Receive
+                            </span>
+                          </button>
+
                           <button
                             type="button"
                             onClick={() => openAction({ type: 'share-details' })}
@@ -3639,7 +3869,7 @@ export function MobileBankingDashboard({
                             <span className="text-xs font-medium text-neutral-800 leading-tight">
                               Last 10
                               <br />
-                              Transactions
+                              History
                             </span>
                           </button>
                         </div>
@@ -3796,7 +4026,7 @@ export function MobileBankingDashboard({
                     <button
                       type="button"
                       onClick={() => setActivityExpanded((prev) => !prev)}
-                      className="w-9 h-9 rounded-full hover:bg-neutral-100 flex items-center justify-center text-[#1976D2]"
+                      className="w-11 h-11 rounded-full hover:bg-neutral-100 flex items-center justify-center text-[#1976D2]"
                       aria-label="Toggle activity list"
                     >
                       <ChevronDown
@@ -3880,11 +4110,8 @@ export function MobileBankingDashboard({
                                         : 'text-emerald-700'
                                     }`}
                                   >
-                                    {isSend ? '' : '+'}{' '}
-                                    {txn.currency === 'GHS'
-                                      ? 'GHS'
-                                      : CURRENCY_SYMBOL[txn.currency]}{' '}
-                                    {txn.amount.toFixed(2)}
+                                    {isSend ? '-' : '+'}{' '}
+                                    {formatMoney(txn.currency, txn.amount)}
                                   </span>
                                 </button>
                               );
@@ -4241,26 +4468,11 @@ export function MobileBankingDashboard({
             )}
           </div>
 
-          {/* Bottom Tab Navigation + Center Elevated QR Button */}
+          {/* Clean 5-Tab Bottom Navigation (Zero Overlap on All Viewports) */}
           <nav
             aria-label="Mobile banking navigation"
-            className="fixed lg:sticky bottom-0 left-0 right-0 z-30 bg-white border-t border-neutral-200 px-2 h-16 grid grid-cols-5 items-center"
+            className="fixed lg:sticky bottom-0 left-0 right-0 z-30 bg-white border-t border-neutral-200 px-1.5 h-16 grid grid-cols-5 items-center"
           >
-            <button
-              type="button"
-              onClick={() => openAction({ type: 'qr' })}
-              aria-label="Open GCB QR Pay"
-              className="absolute left-1/2 -translate-x-1/2 -top-7 w-14 h-14 rounded-full bg-[#43525E] hover:bg-[#35424D] border-4 border-white shadow-lg flex items-center justify-center text-white transition-transform active:scale-95"
-            >
-              <span className="relative flex items-center justify-center w-8 h-8">
-                <QrCode className="w-6 h-6 text-white" />
-                <span className="absolute -top-0.5 -left-0.5 w-2 h-2 border-t-2 border-l-2 border-[#F5B316]" />
-                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 border-t-2 border-r-2 border-[#F5B316]" />
-                <span className="absolute -bottom-0.5 -left-0.5 w-2 h-2 border-b-2 border-l-2 border-[#F5B316]" />
-                <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 border-b-2 border-r-2 border-[#F5B316]" />
-              </span>
-            </button>
-
             {(
               [
                 { id: 'home', label: 'Home', icon: Home },
@@ -4277,12 +4489,19 @@ export function MobileBankingDashboard({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id)}
-                  className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`relative min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors ${
                     isActive
                       ? 'text-neutral-950 font-bold'
                       : 'text-neutral-500 hover:text-neutral-800'
                   }`}
                 >
+                  {isActive && (
+                    <span
+                      aria-hidden="true"
+                      className="absolute top-0 left-1/2 -translate-x-1/2 w-8 h-0.5 rounded-full bg-[#F5B316]"
+                    />
+                  )}
                   <Icon
                     className={`w-5 h-5 ${
                       isActive ? 'text-neutral-950' : 'text-neutral-500'

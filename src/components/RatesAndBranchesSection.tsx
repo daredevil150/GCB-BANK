@@ -224,7 +224,7 @@ export function RatesAndBranchesSection() {
   }, [authReady, user]);
 
   const activeRate = FX_RATES.find((r) => r.code === selectedCode) ?? FX_RATES[0];
-  const numericAmount = Number.parseFloat(amount) || 0;
+  const numericAmount = Math.max(0, Number.parseFloat(amount) || 0);
   const convertedGhs =
     direction === 'buy'
       ? numericAmount * activeRate.buying

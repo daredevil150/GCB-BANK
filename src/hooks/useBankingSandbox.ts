@@ -1727,10 +1727,11 @@ export function useBankingSandbox() {
     setLocalState({ accounts: [], transactions: [] });
   }, [cloudAccounts, cloudTransactions, isCloudSynced, user]);
 
-  const signInToSync = useCallback(async () => {
+  const signInToSync = useCallback(async (): Promise<User | null> => {
     setAuthBusy(true);
     try {
-      await signInWithGoogle();
+      const cred = await signInWithGoogle();
+      return cred.user ?? auth.currentUser;
     } finally {
       setAuthBusy(false);
     }

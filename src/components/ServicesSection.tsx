@@ -163,11 +163,11 @@ export function ServicesSection({ onNavigate }: ServicesSectionProps) {
                   </div>
                 </div>
 
-                <div className="px-5 pb-5">
+                <div className="px-5 pb-4">
                   <button
                     type="button"
                     onClick={() => onNavigate(tile.targetSection)}
-                    className="inline-flex items-center gap-2 text-sm font-semibold text-neutral-950 group-hover:text-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B316] rounded"
+                    className="min-h-[44px] inline-flex items-center gap-2 text-sm font-semibold text-neutral-950 group-hover:text-neutral-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B316] rounded"
                   >
                     <span>{tile.ctaLabel}</span>
                     <ArrowRight className="w-4 h-4 text-neutral-700 group-hover:translate-x-0.5 transition-transform" />
@@ -259,11 +259,11 @@ export function ServicesSection({ onNavigate }: ServicesSectionProps) {
                 <span className="text-xs font-mono text-neutral-600">
                   {activeChannel.channelNote}
                 </span>
-                <div className="flex flex-wrap items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={() => onNavigate('app-download')}
-                    className="inline-flex items-center gap-2 px-4 py-2 bg-[#F5B316] hover:bg-[#E0A10B] text-neutral-950 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
+                    className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-[#F5B316] hover:bg-[#E0A10B] text-neutral-950 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
                   >
                     <Smartphone className="w-4 h-4" />
                     <span>Get Mobile App</span>
@@ -271,7 +271,7 @@ export function ServicesSection({ onNavigate }: ServicesSectionProps) {
                   <button
                     type="button"
                     onClick={() => onNavigate('branches')}
-                    className="inline-flex items-center gap-2 px-4 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
+                    className="min-h-[44px] flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap"
                   >
                     <Building2 className="w-4 h-4" />
                     <span>Visit a Branch</span>

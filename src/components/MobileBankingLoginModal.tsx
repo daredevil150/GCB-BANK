@@ -59,13 +59,19 @@ export function MobileBankingLoginModal({
     if (!isOpen) return;
     setErrorMsg(null);
     setMode(isSignedUpWithGcb ? 'login' : 'signup');
-    setCustomerName(initialName || '');
+    setCustomerName((prev) => prev || initialName || '');
+    // Only reset initial tab/state when the modal opens
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen]);
+
+  useEffect(() => {
+    if (!isOpen) return;
     const handleKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKey);
     return () => window.removeEventListener('keydown', handleKey);
-  }, [isOpen, initialName, isSignedUpWithGcb, onClose]);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 

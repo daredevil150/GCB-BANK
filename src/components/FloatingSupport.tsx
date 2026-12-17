@@ -104,6 +104,18 @@ export function FloatingSupport({
   }, []);
 
   useEffect(() => {
+    if (!chatOpen && !cookieOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (cookieOpen) setCookieOpen(false);
+        else if (chatOpen) setChatOpen(false);
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [chatOpen, cookieOpen]);
+
+  useEffect(() => {
     if (!authReady || !isVerifiedAdmin || !chatOpen || activeTab !== 'admin') {
       return;
     }

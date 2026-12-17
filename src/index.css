@@ -46,3 +46,32 @@
 .text-balance {
   text-wrap: balance;
 }
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  .gcb-printable-receipt,
+  .gcb-printable-receipt * {
+    visibility: visible;
+  }
+
+  .gcb-printable-receipt {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    background: #ffffff !important;
+  }
+
+  .gcb-printable-receipt .print\:hidden {
+    display: none !important;
+  }
+}
+

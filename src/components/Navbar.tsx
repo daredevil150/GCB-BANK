@@ -72,8 +72,8 @@ export function Navbar({
           </button>
         </nav>
 
-        {/* Zone 3: Single Primary Action on Desktop; Menu & Search matching GCB mobile screenshot on mobile */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Zone 3: Single Primary Action on Desktop; Compact Login + Menu & Search on Mobile */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenBankingLogin}
@@ -83,7 +83,17 @@ export function Navbar({
             <span>{isLoggedIn ? 'Banking Dashboard' : 'Banking Login'}</span>
           </button>
 
-          {/* Mobile Menu & Search triggers matching the GCB mobile header screenshot */}
+          {/* Compact mobile Banking Login / Dashboard action */}
+          <button
+            type="button"
+            onClick={onOpenBankingLogin}
+            className="md:hidden inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 text-xs font-bold text-neutral-950 bg-[#F5B316] hover:bg-[#E0A10B] rounded-lg transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900"
+          >
+            <Smartphone className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{isLoggedIn ? 'Dashboard' : 'Login'}</span>
+          </button>
+
+          {/* Mobile Menu & Search triggers */}
           <button
             type="button"
             onClick={() => onOpenSidebar()}

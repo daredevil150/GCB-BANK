@@ -6,6 +6,7 @@ import {
   BadgeCheck,
   CheckCircle2,
   Clock,
+  Download,
   ExternalLink,
   Link2,
   LogIn,
@@ -236,6 +237,15 @@ export function AdminAccountsModal({
     }
   }, [isOpen, isVerifiedAdmin, loadAccounts, loadMomoQueue]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, onClose]);
+
   const filteredAccounts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return managedAccounts.filter((acc) => {
@@ -333,6 +343,7 @@ export function AdminAccountsModal({
     setAuthBusy(true);
     try {
       await auth.currentUser.reload();
+      await auth.currentUser.getIdToken(true);
       setUser({ ...auth.currentUser });
       if (auth.currentUser.emailVerified) {
         setAuthInfoMsg('Email verified! Loading admin account controls...');
@@ -798,7 +809,64 @@ export function AdminAccountsModal({
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {filteredAccounts.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const esc = (v: string | number | undefined) => {
+                          const s = String(v ?? '');
+                          return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+                        };
+                        const header = [
+                          'Owner Name',
+                          'Account Number',
+                          'Account Type',
+                          'Label',
+                          'Currency',
+                          'Balance',
+                          'Verification Status',
+                          'Phone Number',
+                          'Ghana Card',
+                          'Scope',
+                        ];
+                        const lines = [
+                          header.join(','),
+                          ...filteredAccounts.map((a) =>
+                            [
+                              a.ownerName,
+                              a.accountNumber,
+                              a.accountType,
+                              a.accountLabel,
+                              a.currency,
+                              a.balance.toFixed(2),
+                              a.verificationStatus,
+                              a.phoneNumber || '',
+                              a.ghanaCardMasked || '',
+                              a.storageScope,
+                            ]
+                              .map(esc)
+                              .join(',')
+                          ),
+                        ];
+                        const blob = new Blob([lines.join('\n')], {
+                          type: 'text/csv;charset=utf-8;',
+                        });
+                        const url = URL.createObjectURL(blob);
+                        const link = document.createElement('a');
+                        link.href = url;
+                        link.download = `gcb-admin-accounts-${new Date().toISOString().slice(0, 10)}.csv`;
+                        document.body.appendChild(link);
+                        link.click();
+                        document.body.removeChild(link);
+                        URL.revokeObjectURL(url);
+                      }}
+                      className="min-h-[44px] px-3.5 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-900 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Export CSV</span>
+                    </button>
+                  )}
                   <button
                     type="button"
                     disabled={loadingAccounts || loadingMomo}
@@ -1064,7 +1132,7 @@ export function AdminAccountsModal({
                                   onClick={() =>
                                     void handleVerificationChange(acc, 'verified')
                                   }
-                                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                                  className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                                     acc.verificationStatus === 'verified'
                                       ? 'bg-emerald-700 text-white'
                                       : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200'
@@ -1080,7 +1148,7 @@ export function AdminAccountsModal({
                                   onClick={() =>
                                     void handleVerificationChange(acc, 'pending')
                                   }
-                                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                                  className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                                     acc.verificationStatus === 'pending'
                                       ? 'bg-amber-600 text-white'
                                       : 'bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200'
@@ -1096,7 +1164,7 @@ export function AdminAccountsModal({
                                   onClick={() =>
                                     void handleVerificationChange(acc, 'rejected')
                                   }
-                                  className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
+                                  className={`min-h-[44px] px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors ${
                                     acc.verificationStatus === 'rejected'
                                       ? 'bg-red-700 text-white'
                                       : 'bg-red-50 hover:bg-red-100 text-red-800 border border-red-200'
@@ -1107,8 +1175,34 @@ export function AdminAccountsModal({
                               </div>
                             </div>
 
+                            {/* Quick Amount Fill Chips */}
+                            <div className="pt-2 border-t border-neutral-100 flex flex-wrap items-center gap-1.5">
+                              <span className="text-[11px] font-semibold text-neutral-500 mr-1">
+                                Quick Amount:
+                              </span>
+                              {[100, 500, 1000, 5000].map((preset) => (
+                                <button
+                                  key={preset}
+                                  type="button"
+                                  onClick={() =>
+                                    setAmountDrafts((prev) => ({
+                                      ...prev,
+                                      [key]: preset.toFixed(2),
+                                    }))
+                                  }
+                                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold border transition-colors ${
+                                    Number(amountVal) === preset
+                                      ? 'bg-[#43525E] text-white border-[#43525E]'
+                                      : 'bg-neutral-50 hover:bg-neutral-100 text-neutral-800 border-neutral-200'
+                                  }`}
+                                >
+                                  {preset.toLocaleString()}
+                                </button>
+                              ))}
+                            </div>
+
                             {/* Add & Reduce Money Controls */}
-                            <div className="pt-3 border-t border-neutral-100 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
+                            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
                               <div className="sm:col-span-3">
                                 <label className="block text-[11px] font-semibold text-neutral-600 mb-1">
                                   Amount ({acc.currency})
@@ -1347,7 +1441,7 @@ export function AdminAccountsModal({
                                     onClick={() =>
                                       void handleMomoItemStatus(item, 'pending')
                                     }
-                                    className="min-h-[40px] px-3 py-1.5 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold rounded-xl"
+                                    className="min-h-[44px] px-3.5 py-2 bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 text-xs font-bold rounded-xl"
                                   >
                                     Put on Pending
                                   </button>
@@ -1359,7 +1453,7 @@ export function AdminAccountsModal({
                                     onClick={() =>
                                       void handleMomoItemStatus(item, 'completed')
                                     }
-                                    className="min-h-[40px] px-3.5 py-1.5 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl"
+                                    className="min-h-[44px] px-3.5 py-2 bg-emerald-700 hover:bg-emerald-800 text-white text-xs font-bold rounded-xl"
                                   >
                                     Approve &amp; Release
                                   </button>
@@ -1370,7 +1464,7 @@ export function AdminAccountsModal({
                                   onClick={() =>
                                     void handleMomoItemStatus(item, 'cancelled')
                                   }
-                                  className="min-h-[40px] px-3.5 py-1.5 bg-red-50 hover:bg-red-100 border border-red-200 text-red-800 text-xs font-bold rounded-xl"
+                                  className="min-h-[44px] px-3.5 py-2 bg-red-50 hover:bg-red-100 border border-red-200 text-red-800 text-xs font-bold rounded-xl"
                                 >
                                   Cancel &amp; Refund
                                 </button>

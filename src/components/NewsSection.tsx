@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowRight, X, Calendar } from 'lucide-react';
 import { NEWS_ITEMS, NewsArticle } from '../data/gcbData';
 import { GcbLogo } from './BrandAssets';
@@ -7,6 +7,15 @@ export function NewsSection() {
   const [selectedArticle, setSelectedArticle] = useState<NewsArticle | null>(null);
   const featuredNotice = NEWS_ITEMS.find((n) => n.featured) ?? NEWS_ITEMS[0];
   const secondaryNews = NEWS_ITEMS.filter((n) => n.id !== featuredNotice.id);
+
+  useEffect(() => {
+    if (!selectedArticle) return;
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedArticle(null);
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [selectedArticle]);
 
   return (
     <section

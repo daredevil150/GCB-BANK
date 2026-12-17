@@ -10,6 +10,8 @@ import {
 interface SidebarDrawerProps {
   isOpen: boolean;
   initialExpandedId?: string;
+  isLoggedIn?: boolean;
+  onOpenBankingLogin?: () => void;
   onClose: () => void;
   onNavigate: (sectionId: string) => void;
   onSelectTopMenuItem: (item: TopMenuItem) => void;
@@ -18,6 +20,8 @@ interface SidebarDrawerProps {
 export function SidebarDrawer({
   isOpen,
   initialExpandedId,
+  isLoggedIn = false,
+  onOpenBankingLogin,
   onClose,
   onNavigate,
   onSelectTopMenuItem,
@@ -74,7 +78,7 @@ export function SidebarDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex items-center justify-center w-9 h-9 text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B316]"
+            className="inline-flex items-center justify-center w-11 h-11 text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B316]"
             aria-label="Close sidebar"
           >
             <X className="w-5 h-5" />
@@ -147,15 +151,38 @@ export function SidebarDrawer({
             </ul>
           </div>
 
-          {/* Direct App Download Callout inside Drawer */}
-          <div className="p-4 bg-neutral-50">
+          {/* Direct Banking Login & App Download Callouts inside Drawer */}
+          <div className="p-4 bg-neutral-50 space-y-2.5">
+            {onOpenBankingLogin && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenBankingLogin();
+                }}
+                className="w-full min-h-[48px] flex items-center justify-between gap-3 px-4 py-3 bg-[#F5B316] hover:bg-[#E0A10B] text-neutral-950 rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900"
+              >
+                <span className="flex items-center gap-2.5 text-left">
+                  <Smartphone className="w-5 h-5 text-neutral-950 shrink-0" />
+                  <span>
+                    <span className="block text-sm font-bold">
+                      {isLoggedIn ? 'Open Banking Dashboard' : 'Mobile Banking Login'}
+                    </span>
+                    <span className="block text-xs text-neutral-900/80">
+                      Accounts, Transfers &amp; MoMo
+                    </span>
+                  </span>
+                </span>
+                <ArrowRight className="w-4 h-4 text-neutral-950 shrink-0" />
+              </button>
+            )}
             <button
               type="button"
               onClick={() => {
                 onNavigate('app-download');
                 onClose();
               }}
-              className="w-full flex items-center justify-between gap-3 px-4 py-3 bg-[#222222] text-white rounded-lg hover:bg-neutral-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B316]"
+              className="w-full min-h-[48px] flex items-center justify-between gap-3 px-4 py-3 bg-[#222222] text-white rounded-lg hover:bg-neutral-800 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B316]"
             >
               <span className="flex items-center gap-2.5 text-left">
                 <Smartphone className="w-5 h-5 text-[#F5B316] shrink-0" />

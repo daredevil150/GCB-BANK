@@ -158,6 +158,13 @@ export function GuidesSection({
   // Official Guides tab state
   const [activeGuide, setActiveGuide] = useState<'account' | 'transfer'>('account');
   const [transferMode, setTransferMode] = useState<'receive' | 'send'>('receive');
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  useEffect(() => {
+    if (!confirmReset) return;
+    const timer = window.setTimeout(() => setConfirmReset(false), 5000);
+    return () => window.clearTimeout(timer);
+  }, [confirmReset]);
 
   const activeAccount =
     accounts.find((a) => a.id === selectedAccountIdForTx) ?? accounts[0] ?? null;
@@ -241,16 +248,37 @@ export function GuidesSection({
                 </button>
               )}
 
-              {accounts.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() => void onResetAccounts()}
-                  className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2.5 bg-white hover:bg-neutral-100 border border-neutral-300 rounded-lg text-xs font-semibold text-neutral-700 transition-colors whitespace-nowrap"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Clear All</span>
-                </button>
-              )}
+              {accounts.length > 0 &&
+                (confirmReset ? (
+                  <div className="inline-flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setConfirmReset(false);
+                        void onResetAccounts();
+                      }}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2.5 bg-red-600 hover:bg-red-700 text-white rounded-lg text-xs font-bold transition-colors whitespace-nowrap"
+                    >
+                      <span>Confirm Clear All</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(false)}
+                      className="min-h-[44px] inline-flex items-center px-3 py-2.5 bg-white hover:bg-neutral-100 border border-neutral-300 rounded-lg text-xs font-semibold text-neutral-700 transition-colors whitespace-nowrap"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(true)}
+                    className="min-h-[44px] inline-flex items-center gap-1.5 px-3 py-2.5 bg-white hover:bg-neutral-100 border border-neutral-300 rounded-lg text-xs font-semibold text-neutral-700 transition-colors whitespace-nowrap"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Clear All</span>
+                  </button>
+                ))}
             </div>
           </div>
 
