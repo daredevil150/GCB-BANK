@@ -8,7 +8,9 @@ import {
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   where,
@@ -23,6 +25,18 @@ import {
   signInWithGoogle,
   signOutUser,
 } from '../firebase';
+import {
+  generateTransactionReference,
+  isValidAccountNumber,
+  MAX_ACCOUNT_BALANCE,
+  MAX_TRANSACTION_AMOUNT,
+  normalizeAccountNumber,
+  round2,
+  sanitizePersonName,
+  validateAndComputeAdminAdjustment,
+  validateAndComputeMomoStatusTransition,
+  validateAndComputeTransaction,
+} from '../utils/transactionEngine';
 
 export type SandboxAccountType =
   | 'Standard Savings'
@@ -214,10 +228,6 @@ export const CURRENCY_SYMBOL: Record<SandboxCurrency, string> = {
   EUR: '€',
 };
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
 export function normalizePhoneNumber(raw: string): string {
   const cleaned = raw.trim().replace(/[\s\-()]/g, '');
   if (cleaned.startsWith('00')) {
@@ -278,12 +288,6 @@ function validateEnrollmentBirthdate(birthdate: string): void {
 function generateGcbAccountNumber(): string {
   const digits = Math.floor(1000000 + Math.random() * 9000000);
   return `101110${digits}`;
-}
-
-function generateTransactionReference(): string {
-  const ts = Date.now().toString(36).toUpperCase();
-  const suffix = Math.floor(100 + Math.random() * 900);
-  return `TXN-${ts}${suffix}`.slice(0, 32);
 }
 
 function loadLocalServiceControls(): ServiceControlState {
@@ -563,7 +567,7 @@ export function useBankingSandbox() {
     );
 
     const unsubTxns = onSnapshot(
-      query(collection(db, txnsPath), limit(50)),
+      query(collection(db, txnsPath), orderBy('createdAt', 'desc'), limit(50)),
       (snap) => {
         const list: SandboxTransaction[] = snap.docs
           .map((d) => {
@@ -662,43 +666,65 @@ export function useBankingSandbox() {
         claimingIdsRef.current.add(voucher.transferId);
         const uid = user.uid;
         const txnId = `txn_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`;
-        const batch = writeBatch(db);
         const voucherRef = doc(db, 'gcb_transfers', voucher.transferId);
         const targetAccRef = doc(db, 'users', uid, 'web_accounts', targetAcc.id);
         const txnRef = doc(db, 'users', uid, 'web_transactions', txnId);
 
-        const nextRecipientBalance = round2(targetAcc.balance + voucher.amount);
-        batch.update(voucherRef, {
-          status: 'credited',
-          creditedAt: serverTimestamp(),
-        });
-        batch.update(targetAccRef, {
-          balance: nextRecipientBalance,
-          updatedAt: serverTimestamp(),
-        });
-        batch.set(txnRef, {
-          userId: uid,
-          accountId: targetAcc.id,
-          accountLabel: targetAcc.accountLabel,
-          direction: 'receive',
-          channel: 'GCB Instant',
-          counterparty: `${voucher.senderName} (${voucher.senderAccountNumber})`.slice(0, 80),
-          currency: voucher.currency,
-          amount: voucher.amount,
-          reference: `${voucher.reference}R`.slice(0, 32),
-          note: voucher.note || 'GCB-to-GCB inward transfer',
-          transferType: 'GCB-to-GCB Inward',
-          recipientBank: 'GCB Bank PLC',
-          recipientAccount: targetAcc.accountNumber,
-          routingCode: 'GHCBGHAC',
-          senderAccountNumber: voucher.senderAccountNumber,
-          fee: 0,
-          balanceAfter: nextRecipientBalance,
-          createdAt: serverTimestamp(),
-        });
-
         try {
-          await batch.commit();
+          await runTransaction(db, async (tx) => {
+            const liveVoucherSnap = await tx.get(voucherRef);
+            if (!liveVoucherSnap.exists()) return;
+            const liveVoucherData = liveVoucherSnap.data() as { status?: string };
+            if (liveVoucherData.status !== 'pending') return;
+
+            const liveAccSnap = await tx.get(targetAccRef);
+            if (!liveAccSnap.exists()) return;
+            const liveAccData = liveAccSnap.data() as {
+              balance?: number;
+              accountLabel?: string;
+              accountNumber?: string;
+            };
+            const currentBalance =
+              typeof liveAccData.balance === 'number'
+                ? liveAccData.balance
+                : targetAcc.balance;
+            const nextRecipientBalance = round2(currentBalance + voucher.amount);
+            if (nextRecipientBalance > MAX_ACCOUNT_BALANCE) {
+              throw new Error(
+                'Incoming transfer exceeds maximum account balance limit of 10,000,000.'
+              );
+            }
+
+            tx.update(voucherRef, {
+              status: 'credited',
+              creditedAt: serverTimestamp(),
+            });
+            tx.update(targetAccRef, {
+              balance: nextRecipientBalance,
+              updatedAt: serverTimestamp(),
+            });
+            tx.set(txnRef, {
+              userId: uid,
+              accountId: targetAcc.id,
+              accountLabel: liveAccData.accountLabel || targetAcc.accountLabel,
+              direction: 'receive',
+              channel: 'GCB Instant',
+              counterparty: `${sanitizePersonName(voucher.senderName)} (${voucher.senderAccountNumber})`.slice(0, 80),
+              currency: voucher.currency,
+              amount: voucher.amount,
+              reference: `${voucher.reference}R`.slice(0, 32),
+              note: (voucher.note || 'GCB-to-GCB inward transfer').slice(0, 140),
+              transferType: 'GCB-to-GCB Inward',
+              recipientBank: 'GCB Bank PLC',
+              recipientAccount: liveAccData.accountNumber || targetAcc.accountNumber,
+              routingCode: 'GHCBGHAC',
+              senderAccountNumber: voucher.senderAccountNumber,
+              fee: 0,
+              balanceAfter: nextRecipientBalance,
+              status: 'completed',
+              createdAt: serverTimestamp(),
+            });
+          });
         } catch (error) {
           claimingIdsRef.current.delete(voucher.transferId);
           handleFirestoreError(
@@ -863,15 +889,13 @@ export function useBankingSandbox() {
       const accountNumber = generateGcbAccountNumber();
       const accountId = `acc_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`;
       const nowMs = Date.now();
-      const resolvedOwnerName = (
+      const resolvedOwnerName = sanitizePersonName(
         input.ownerName ||
-        customerProfile.fullName ||
-        user?.displayName ||
-        user?.email?.split('@')[0] ||
+          customerProfile.fullName ||
+          user?.displayName ||
+          user?.email?.split('@')[0],
         'GCB Customer'
-      )
-        .trim()
-        .slice(0, 80);
+      );
 
       const newAccount: SandboxAccount = {
         id: accountId,
@@ -975,83 +999,213 @@ export function useBankingSandbox() {
         throw new Error('Select a valid account first.');
       }
 
-      if (input.direction === 'send' && sourceAccount.verificationStatus === 'rejected') {
-        throw new Error(
-          'This account verification was rejected by Admin and cannot send funds.'
-        );
-      }
-
-      const amount = round2(input.amount);
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) {
-        throw new Error('Amount must be greater than 0 and up to 1,000,000.');
-      }
-
-      const fee = round2(
-        input.direction === 'send' && typeof input.fee === 'number' && Number.isFinite(input.fee)
-          ? Math.max(0, Math.min(50000, input.fee))
-          : 0
-      );
-      const totalDebit = round2(amount + fee);
-
-      if (input.direction === 'send' && totalDebit > sourceAccount.balance) {
-        throw new Error(
-          `Insufficient balance in ${sourceAccount.accountLabel}. Needed: ${CURRENCY_SYMBOL[sourceAccount.currency]} ${totalDebit.toFixed(2)}, Available: ${CURRENCY_SYMBOL[sourceAccount.currency]} ${sourceAccount.balance.toFixed(2)}.`
-        );
-      }
-
       const targetInternal =
         input.direction === 'send' && input.targetAccountId
           ? accounts.find((a) => a.id === input.targetAccountId)
           : undefined;
 
-      if (targetInternal && targetInternal.id === sourceAccount.id) {
-        throw new Error('Source and destination accounts must be different.');
-      }
-      if (targetInternal && targetInternal.currency !== sourceAccount.currency) {
-        throw new Error(
-          `Internal transfers require matching currency (${sourceAccount.currency}).`
-        );
-      }
+      const plan = validateAndComputeTransaction({
+        sourceAccount,
+        targetInternal,
+        direction: input.direction,
+        channel: input.channel,
+        counterparty: input.counterparty,
+        amount: input.amount,
+        fee: input.fee,
+        note: input.note,
+        transferType: input.transferType,
+        recipientBank: input.recipientBank,
+        recipientAccount: input.recipientAccount,
+        routingCode: input.routingCode,
+        momoPaused: serviceControls.momoPaused,
+      });
 
-      const counterparty = (
-        targetInternal
-          ? `${targetInternal.ownerName ?? targetInternal.accountLabel} (${targetInternal.accountNumber})`
-          : input.counterparty
-      )
-        .trim()
-        .slice(0, 80);
-
-      if (counterparty.length < 2) {
-        throw new Error('Enter a recipient or sender name (2–80 characters).');
-      }
-
-      const note = (input.note ?? '').trim().slice(0, 140);
-      const transferType = input.transferType?.trim().slice(0, 48);
-      const recipientBank = input.recipientBank?.trim().slice(0, 80);
-      const recipientAccount = (
-        targetInternal ? targetInternal.accountNumber : input.recipientAccount
-      )
-        ?.trim()
-        .slice(0, 40);
-      const routingCode = input.routingCode?.trim().slice(0, 32);
       const reference = generateTransactionReference();
       const nowMs = Date.now();
       const txnId = `txn_${nowMs}_${Math.floor(100 + Math.random() * 900)}`;
 
-      const nextSourceBalance = round2(
-        input.direction === 'send'
-          ? sourceAccount.balance - totalDebit
-          : sourceAccount.balance + amount
-      );
-      if (nextSourceBalance > 10000000) {
-        throw new Error('Resulting account balance exceeds maximum limit of 10,000,000.');
-      }
+      if (isCloudSynced && user) {
+        const uid = user.uid;
+        const batchPath = `users/${uid}/web_transactions/${txnId}`;
+        const sourceRef = doc(db, 'users', uid, 'web_accounts', sourceAccount.id);
+        const targetRef = targetInternal
+          ? doc(db, 'users', uid, 'web_accounts', targetInternal.id)
+          : null;
+        let finalSourceBalance = plan.nextSourceBalance;
 
-      const isMomoHold =
-        input.direction === 'send' &&
-        input.channel === 'G-Money' &&
-        serviceControls.momoPaused;
-      const txnStatus: TransactionStatus = isMomoHold ? 'pending' : 'completed';
+        try {
+          await runTransaction(db, async (tx) => {
+            const sourceSnap = await tx.get(sourceRef);
+            if (!sourceSnap.exists()) {
+              throw new Error('Source account no longer exists.');
+            }
+            const liveSourceData = sourceSnap.data() as {
+              balance: number;
+              verificationStatus?: VerificationStatus;
+              accountLabel: string;
+              accountNumber: string;
+              ownerName?: string;
+              currency: SandboxCurrency;
+            };
+
+            let liveTargetAccount: SandboxAccount | undefined;
+            if (targetInternal && targetRef) {
+              const targetSnap = await tx.get(targetRef);
+              if (!targetSnap.exists()) {
+                throw new Error('Destination account no longer exists.');
+              }
+              const liveTargetData = targetSnap.data() as {
+                balance: number;
+                verificationStatus?: VerificationStatus;
+                accountLabel: string;
+                accountNumber: string;
+                ownerName?: string;
+                currency: SandboxCurrency;
+              };
+              liveTargetAccount = {
+                ...targetInternal,
+                balance: liveTargetData.balance,
+                verificationStatus:
+                  liveTargetData.verificationStatus ?? targetInternal.verificationStatus,
+                accountLabel: liveTargetData.accountLabel || targetInternal.accountLabel,
+                accountNumber:
+                  liveTargetData.accountNumber || targetInternal.accountNumber,
+                ownerName: liveTargetData.ownerName ?? targetInternal.ownerName,
+                currency: liveTargetData.currency || targetInternal.currency,
+              };
+            }
+
+            const livePlan = validateAndComputeTransaction({
+              sourceAccount: {
+                ...sourceAccount,
+                balance: liveSourceData.balance,
+                verificationStatus:
+                  liveSourceData.verificationStatus ?? sourceAccount.verificationStatus,
+                accountLabel: liveSourceData.accountLabel || sourceAccount.accountLabel,
+                accountNumber:
+                  liveSourceData.accountNumber || sourceAccount.accountNumber,
+                ownerName: liveSourceData.ownerName ?? sourceAccount.ownerName,
+                currency: liveSourceData.currency || sourceAccount.currency,
+              },
+              targetInternal: liveTargetAccount,
+              direction: input.direction,
+              channel: input.channel,
+              counterparty: input.counterparty,
+              amount: input.amount,
+              fee: input.fee,
+              note: input.note,
+              transferType: input.transferType,
+              recipientBank: input.recipientBank,
+              recipientAccount: input.recipientAccount,
+              routingCode: input.routingCode,
+              momoPaused: serviceControls.momoPaused,
+            });
+
+            finalSourceBalance = livePlan.nextSourceBalance;
+
+            tx.update(sourceRef, {
+              balance: livePlan.nextSourceBalance,
+              updatedAt: serverTimestamp(),
+            });
+
+            tx.set(doc(db, 'users', uid, 'web_transactions', txnId), {
+              userId: uid,
+              accountId: sourceAccount.id,
+              accountLabel: liveSourceData.accountLabel || sourceAccount.accountLabel,
+              direction: input.direction,
+              channel: input.channel,
+              counterparty: livePlan.counterparty,
+              currency: liveSourceData.currency || sourceAccount.currency,
+              amount: livePlan.amount,
+              reference,
+              note: livePlan.note,
+              ...(livePlan.transferType ? { transferType: livePlan.transferType } : {}),
+              ...(livePlan.recipientBank ? { recipientBank: livePlan.recipientBank } : {}),
+              ...(livePlan.recipientAccount
+                ? { recipientAccount: livePlan.recipientAccount }
+                : {}),
+              ...(livePlan.routingCode ? { routingCode: livePlan.routingCode } : {}),
+              senderAccountNumber:
+                liveSourceData.accountNumber || sourceAccount.accountNumber,
+              fee: livePlan.fee,
+              balanceAfter: livePlan.nextSourceBalance,
+              status: livePlan.status,
+              createdAt: serverTimestamp(),
+            });
+
+            if (liveTargetAccount && targetRef && livePlan.nextTargetBalance !== undefined) {
+              const recvId = `txn_${nowMs}_in_${Math.floor(100 + Math.random() * 900)}`;
+              tx.update(targetRef, {
+                balance: livePlan.nextTargetBalance,
+                updatedAt: serverTimestamp(),
+              });
+              const liveSenderAccNum =
+                liveSourceData.accountNumber || sourceAccount.accountNumber;
+              const liveSenderSuffix = ` (${liveSenderAccNum})`;
+              const liveSenderLabel = `${sanitizePersonName(
+                liveSourceData.ownerName,
+                liveSourceData.accountLabel || sourceAccount.accountLabel
+              ).slice(0, Math.max(2, 80 - liveSenderSuffix.length))}${liveSenderSuffix}`.slice(0, 80);
+              tx.set(doc(db, 'users', uid, 'web_transactions', recvId), {
+                userId: uid,
+                accountId: liveTargetAccount.id,
+                accountLabel: liveTargetAccount.accountLabel,
+                direction: 'receive',
+                channel: input.channel,
+                counterparty: liveSenderLabel,
+                currency: liveTargetAccount.currency,
+                amount: livePlan.amount,
+                reference: `${reference}R`.slice(0, 32),
+                note: livePlan.note || 'GCB-to-GCB internal credit',
+                ...(livePlan.transferType ? { transferType: livePlan.transferType } : {}),
+                recipientBank: 'GCB Bank PLC',
+                recipientAccount: liveTargetAccount.accountNumber,
+                ...(livePlan.routingCode ? { routingCode: livePlan.routingCode } : {}),
+                senderAccountNumber: liveSenderAccNum,
+                fee: 0,
+                balanceAfter: livePlan.nextTargetBalance,
+                status: 'completed',
+                createdAt: serverTimestamp(),
+              });
+            }
+          });
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            (error.message.includes('Insufficient balance') ||
+              error.message.includes('rejected') ||
+              error.message.includes('maximum limit') ||
+              error.message.includes('no longer exists') ||
+              error.message.includes('restricted') ||
+              error.message.includes('matching currency'))
+          ) {
+            throw error;
+          }
+          handleFirestoreError(error, OperationType.WRITE, batchPath);
+        }
+
+        return {
+          id: txnId,
+          accountId: sourceAccount.id,
+          accountLabel: sourceAccount.accountLabel,
+          direction: input.direction,
+          channel: input.channel,
+          counterparty: plan.counterparty,
+          currency: sourceAccount.currency,
+          amount: plan.amount,
+          reference,
+          note: plan.note,
+          ...(plan.transferType ? { transferType: plan.transferType } : {}),
+          ...(plan.recipientBank ? { recipientBank: plan.recipientBank } : {}),
+          ...(plan.recipientAccount ? { recipientAccount: plan.recipientAccount } : {}),
+          ...(plan.routingCode ? { routingCode: plan.routingCode } : {}),
+          senderAccountNumber: sourceAccount.accountNumber,
+          fee: plan.fee,
+          balanceAfter: finalSourceBalance,
+          status: plan.status,
+          createdAtMs: nowMs,
+        };
+      }
 
       const primaryTxn: SandboxTransaction = {
         id: txnId,
@@ -1059,129 +1213,76 @@ export function useBankingSandbox() {
         accountLabel: sourceAccount.accountLabel,
         direction: input.direction,
         channel: input.channel,
-        counterparty,
+        counterparty: plan.counterparty,
         currency: sourceAccount.currency,
-        amount,
+        amount: plan.amount,
         reference,
-        note,
-        ...(transferType && transferType.length >= 2 ? { transferType } : {}),
-        ...(recipientBank && recipientBank.length >= 2 ? { recipientBank } : {}),
-        ...(recipientAccount && recipientAccount.length >= 4
-          ? { recipientAccount }
-          : {}),
-        ...(routingCode && routingCode.length >= 2 ? { routingCode } : {}),
+        note: plan.note,
+        ...(plan.transferType ? { transferType: plan.transferType } : {}),
+        ...(plan.recipientBank ? { recipientBank: plan.recipientBank } : {}),
+        ...(plan.recipientAccount ? { recipientAccount: plan.recipientAccount } : {}),
+        ...(plan.routingCode ? { routingCode: plan.routingCode } : {}),
         senderAccountNumber: sourceAccount.accountNumber,
-        fee,
-        balanceAfter: nextSourceBalance,
-        status: txnStatus,
+        fee: plan.fee,
+        balanceAfter: plan.nextSourceBalance,
+        status: plan.status,
         createdAtMs: nowMs,
       };
 
-      if (isCloudSynced && user) {
-        const uid = user.uid;
-        const batchPath = `users/${uid}/web_transactions/${txnId}`;
-        const batch = writeBatch(db);
-
-        batch.update(doc(db, 'users', uid, 'web_accounts', sourceAccount.id), {
-          balance: nextSourceBalance,
-          updatedAt: serverTimestamp(),
-        });
-
-        batch.set(doc(db, 'users', uid, 'web_transactions', txnId), {
-          userId: uid,
-          accountId: sourceAccount.id,
-          accountLabel: sourceAccount.accountLabel,
-          direction: input.direction,
-          channel: input.channel,
-          counterparty,
-          currency: sourceAccount.currency,
-          amount,
-          reference,
-          note,
-          ...(transferType && transferType.length >= 2 ? { transferType } : {}),
-          ...(recipientBank && recipientBank.length >= 2 ? { recipientBank } : {}),
-          ...(recipientAccount && recipientAccount.length >= 4
-            ? { recipientAccount }
-            : {}),
-          ...(routingCode && routingCode.length >= 2 ? { routingCode } : {}),
-          senderAccountNumber: sourceAccount.accountNumber,
-          fee,
-          balanceAfter: nextSourceBalance,
-          status: txnStatus,
-          createdAt: serverTimestamp(),
-        });
-
-        if (targetInternal) {
-          const recvId = `txn_${nowMs}_in_${Math.floor(100 + Math.random() * 900)}`;
-          const nextTargetBalance = round2(targetInternal.balance + amount);
-          batch.update(doc(db, 'users', uid, 'web_accounts', targetInternal.id), {
-            balance: nextTargetBalance,
-            updatedAt: serverTimestamp(),
-          });
-          batch.set(doc(db, 'users', uid, 'web_transactions', recvId), {
-            userId: uid,
-            accountId: targetInternal.id,
-            accountLabel: targetInternal.accountLabel,
-            direction: 'receive',
-            channel: input.channel,
-            counterparty: `${sourceAccount.ownerName ?? sourceAccount.accountLabel} (${sourceAccount.accountNumber})`.slice(0, 80),
-            currency: targetInternal.currency,
-            amount,
-            reference: `${reference}R`.slice(0, 32),
-            note: note || 'GCB-to-GCB internal credit',
-            ...(transferType && transferType.length >= 2 ? { transferType } : {}),
-            recipientBank: 'GCB Bank PLC',
-            recipientAccount: targetInternal.accountNumber,
-            ...(routingCode && routingCode.length >= 2 ? { routingCode } : {}),
-            senderAccountNumber: sourceAccount.accountNumber,
-            fee: 0,
-            balanceAfter: nextTargetBalance,
-            createdAt: serverTimestamp(),
-          });
-        }
-
-        try {
-          await batch.commit();
-        } catch (error) {
-          handleFirestoreError(error, OperationType.WRITE, batchPath);
-        }
-        return primaryTxn;
-      }
-
       setLocalState((prev) => {
-        const nextTargetBalance = targetInternal
-          ? round2(targetInternal.balance + amount)
+        const liveSource = prev.accounts.find((a) => a.id === sourceAccount.id);
+        const liveTarget = targetInternal
+          ? prev.accounts.find((a) => a.id === targetInternal.id)
           : undefined;
+        const computedSourceBal = liveSource
+          ? round2(
+              input.direction === 'send'
+                ? liveSource.balance - plan.totalDebit
+                : liveSource.balance + plan.amount
+            )
+          : plan.nextSourceBalance;
+        const computedTargetBal = liveTarget
+          ? round2(liveTarget.balance + plan.amount)
+          : plan.nextTargetBalance;
+
         const updatedAccounts = prev.accounts.map((acc) => {
           if (acc.id === sourceAccount.id) {
-            return { ...acc, balance: nextSourceBalance };
+            return { ...acc, balance: computedSourceBal };
           }
-          if (targetInternal && acc.id === targetInternal.id && nextTargetBalance !== undefined) {
-            return { ...acc, balance: nextTargetBalance };
+          if (targetInternal && acc.id === targetInternal.id && computedTargetBal !== undefined) {
+            return { ...acc, balance: computedTargetBal };
           }
           return acc;
         });
 
-        const addedTxns: SandboxTransaction[] = [primaryTxn];
-        if (targetInternal && nextTargetBalance !== undefined) {
+        const addedTxns: SandboxTransaction[] = [
+          { ...primaryTxn, balanceAfter: computedSourceBal },
+        ];
+        if (targetInternal && computedTargetBal !== undefined) {
+          const localSenderSuffix = ` (${sourceAccount.accountNumber})`;
+          const localSenderLabel = `${sanitizePersonName(
+            sourceAccount.ownerName,
+            sourceAccount.accountLabel
+          ).slice(0, Math.max(2, 80 - localSenderSuffix.length))}${localSenderSuffix}`.slice(0, 80);
           addedTxns.push({
-            id: `txn_${nowMs}_in`,
+            id: `txn_${nowMs}_in_${Math.floor(100 + Math.random() * 900)}`,
             accountId: targetInternal.id,
             accountLabel: targetInternal.accountLabel,
             direction: 'receive',
             channel: input.channel,
-            counterparty: `${sourceAccount.ownerName ?? sourceAccount.accountLabel} (${sourceAccount.accountNumber})`.slice(0, 80),
+            counterparty: localSenderLabel,
             currency: targetInternal.currency,
-            amount,
+            amount: plan.amount,
             reference: `${reference}R`.slice(0, 32),
-            note: note || 'GCB-to-GCB internal credit',
-            transferType: transferType || 'Own Account Transfer',
+            note: plan.note || 'GCB-to-GCB internal credit',
+            transferType: plan.transferType || 'Own Account Transfer',
             recipientBank: 'GCB Bank PLC',
             recipientAccount: targetInternal.accountNumber,
-            routingCode: routingCode || 'GHCBGHAC',
+            routingCode: plan.routingCode || 'GHCBGHAC',
             senderAccountNumber: sourceAccount.accountNumber,
             fee: 0,
-            balanceAfter: nextTargetBalance,
+            balanceAfter: computedTargetBal,
+            status: 'completed',
             createdAtMs: nowMs,
           });
         }
@@ -1199,8 +1300,8 @@ export function useBankingSandbox() {
 
   const lookupGcbAccount = useCallback(
     async (rawAccountNumber: string): Promise<GcbAccountLookupResult | null> => {
-      const cleaned = rawAccountNumber.trim().toUpperCase().replace(/\s+/g, '');
-      if (!/^(WEB-[A-Z]{3}-[0-9]{4,8}|[0-9]{10,16})$/.test(cleaned)) {
+      const cleaned = normalizeAccountNumber(rawAccountNumber);
+      if (!isValidAccountNumber(cleaned)) {
         return null;
       }
 
@@ -1256,7 +1357,7 @@ export function useBankingSandbox() {
       }
 
       const amount = round2(input.amount);
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) {
+      if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_TRANSACTION_AMOUNT) {
         throw new Error('Amount must be greater than 0 and up to 1,000,000.');
       }
       if (amount > sourceAccount.balance) {
@@ -1265,7 +1366,7 @@ export function useBankingSandbox() {
         );
       }
 
-      const target = await lookupGcbAccount(input.targetAccountNumber);
+      const target = await lookupGcbAccount(normalizeAccountNumber(input.targetAccountNumber));
       if (!target) {
         throw new Error(
           'Beneficiary GCB account not found. Enter an active 13-digit GCB or WEB account number.'
@@ -1289,7 +1390,7 @@ export function useBankingSandbox() {
           accountId: sourceAccount.id,
           direction: 'send',
           channel: 'GCB Instant',
-          counterparty: `${target.ownerName} (${target.accountNumber})`,
+          counterparty: `${sanitizePersonName(target.ownerName)} (${target.accountNumber})`,
           amount,
           note: input.note || 'GCB-to-GCB Transfer',
           targetAccountId: target.accountId,
@@ -1311,64 +1412,97 @@ export function useBankingSandbox() {
       const reference = generateTransactionReference();
       const txnId = `txn_${nowMs}_${Math.floor(100 + Math.random() * 900)}`;
       const transferId = `gcbtr_${nowMs}_${Math.floor(100 + Math.random() * 900)}`;
-      const senderName = (
-        input.senderName ||
-        sourceAccount.ownerName ||
-        user.displayName ||
+      const senderName = sanitizePersonName(
+        input.senderName || sourceAccount.ownerName || user.displayName,
         'GCB Customer'
-      )
-        .trim()
-        .slice(0, 80);
+      );
+      const recipientName = sanitizePersonName(target.ownerName, 'GCB Customer');
       const note = (input.note || 'GCB-to-GCB Transfer').trim().slice(0, 140);
-      const counterparty = `${target.ownerName} (${target.accountNumber})`.slice(0, 80);
-      const nextSourceBalance = round2(sourceAccount.balance - amount);
+      const recipientSuffix = ` (${target.accountNumber})`;
+      const counterparty = `${recipientName.slice(
+        0,
+        Math.max(2, 80 - recipientSuffix.length)
+      )}${recipientSuffix}`.slice(0, 80);
+      let finalSourceBalance = round2(sourceAccount.balance - amount);
 
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'users', uid, 'web_accounts', sourceAccount.id), {
-        balance: nextSourceBalance,
-        updatedAt: serverTimestamp(),
-      });
-      batch.set(doc(db, 'users', uid, 'web_transactions', txnId), {
-        userId: uid,
-        accountId: sourceAccount.id,
-        accountLabel: sourceAccount.accountLabel,
-        direction: 'send',
-        channel: 'GCB Instant',
-        counterparty,
-        currency: sourceAccount.currency,
-        amount,
-        reference,
-        note,
-        transferType: 'GCB-to-GCB Transfer',
-        recipientBank: 'GCB Bank PLC',
-        recipientAccount: target.accountNumber,
-        routingCode: 'GHCBGHAC',
-        senderAccountNumber: sourceAccount.accountNumber,
-        fee: 0,
-        balanceAfter: nextSourceBalance,
-        createdAt: serverTimestamp(),
-      });
-      batch.set(doc(db, 'gcb_transfers', transferId), {
-        transferId,
-        senderUid: uid,
-        senderName,
-        senderAccountId: sourceAccount.id,
-        senderAccountNumber: sourceAccount.accountNumber,
-        recipientUid: target.ownerId,
-        recipientAccountId: target.accountId,
-        recipientAccountNumber: target.accountNumber,
-        recipientName: target.ownerName,
-        currency: sourceAccount.currency,
-        amount,
-        reference,
-        note,
-        status: 'pending',
-        createdAt: serverTimestamp(),
-      });
-
+      const sourceRef = doc(db, 'users', uid, 'web_accounts', sourceAccount.id);
       try {
-        await batch.commit();
+        await runTransaction(db, async (tx) => {
+          const sourceSnap = await tx.get(sourceRef);
+          if (!sourceSnap.exists()) {
+            throw new Error('Source account no longer exists.');
+          }
+          const liveSource = sourceSnap.data() as {
+            balance: number;
+            verificationStatus?: VerificationStatus;
+            accountLabel: string;
+            accountNumber: string;
+            currency: SandboxCurrency;
+          };
+          if (liveSource.verificationStatus === 'rejected') {
+            throw new Error(
+              'This account verification was rejected by Admin and cannot send funds.'
+            );
+          }
+          if (amount > liveSource.balance) {
+            throw new Error(
+              `Insufficient balance in ${liveSource.accountLabel}. Available: ${CURRENCY_SYMBOL[liveSource.currency]} ${liveSource.balance.toFixed(2)}.`
+            );
+          }
+          finalSourceBalance = round2(liveSource.balance - amount);
+
+          tx.update(sourceRef, {
+            balance: finalSourceBalance,
+            updatedAt: serverTimestamp(),
+          });
+          tx.set(doc(db, 'users', uid, 'web_transactions', txnId), {
+            userId: uid,
+            accountId: sourceAccount.id,
+            accountLabel: liveSource.accountLabel || sourceAccount.accountLabel,
+            direction: 'send',
+            channel: 'GCB Instant',
+            counterparty,
+            currency: liveSource.currency || sourceAccount.currency,
+            amount,
+            reference,
+            note,
+            transferType: 'GCB-to-GCB Transfer',
+            recipientBank: 'GCB Bank PLC',
+            recipientAccount: target.accountNumber,
+            routingCode: 'GHCBGHAC',
+            senderAccountNumber: liveSource.accountNumber || sourceAccount.accountNumber,
+            fee: 0,
+            balanceAfter: finalSourceBalance,
+            status: 'completed',
+            createdAt: serverTimestamp(),
+          });
+          tx.set(doc(db, 'gcb_transfers', transferId), {
+            transferId,
+            senderUid: uid,
+            senderName,
+            senderAccountId: sourceAccount.id,
+            senderAccountNumber: liveSource.accountNumber || sourceAccount.accountNumber,
+            recipientUid: target.ownerId,
+            recipientAccountId: target.accountId,
+            recipientAccountNumber: target.accountNumber,
+            recipientName,
+            currency: liveSource.currency || sourceAccount.currency,
+            amount,
+            reference,
+            note,
+            status: 'pending',
+            createdAt: serverTimestamp(),
+          });
+        });
       } catch (error) {
+        if (
+          error instanceof Error &&
+          (error.message.includes('Insufficient balance') ||
+            error.message.includes('rejected') ||
+            error.message.includes('no longer exists'))
+        ) {
+          throw error;
+        }
         handleFirestoreError(error, OperationType.WRITE, `gcb_transfers/${transferId}`);
       }
 
@@ -1389,7 +1523,8 @@ export function useBankingSandbox() {
         routingCode: 'GHCBGHAC',
         senderAccountNumber: sourceAccount.accountNumber,
         fee: 0,
-        balanceAfter: nextSourceBalance,
+        balanceAfter: finalSourceBalance,
+        status: 'completed',
         createdAtMs: nowMs,
       };
     },
@@ -1521,57 +1656,47 @@ export function useBankingSandbox() {
       amount: number;
       note?: string;
     }): Promise<number> => {
-      const amount = round2(params.amount);
-      if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000) {
-        throw new Error('Adjustment amount must be greater than 0 and up to 1,000,000.');
-      }
-
       const { account, mode } = params;
-      if (mode === 'reduce' && amount > account.balance) {
-        throw new Error(
-          `Cannot reduce more than available balance (${CURRENCY_SYMBOL[account.currency]} ${account.balance.toFixed(2)}).`
-        );
-      }
-
-      const nextBalance = round2(
-        mode === 'add' ? account.balance + amount : account.balance - amount
-      );
-      if (nextBalance > 10000000) {
-        throw new Error('Resulting account balance exceeds maximum limit of 10,000,000.');
-      }
+      const plan = validateAndComputeAdminAdjustment({
+        currentBalance: account.balance,
+        currency: account.currency,
+        mode,
+        amount: params.amount,
+        note: params.note,
+      });
 
       const reference = generateTransactionReference();
-      const counterparty =
-        mode === 'add' ? 'Admin Account Credit' : 'Admin Account Debit';
-      const note = (
-        params.note?.trim() ||
-        (mode === 'add' ? 'Admin balance addition' : 'Admin balance reduction')
-      ).slice(0, 140);
 
       if (account.storageScope === 'local') {
         const nowMs = Date.now();
         setLocalState((prev) => ({
           accounts: prev.accounts.map((a) =>
-            a.id === account.accountId ? { ...a, balance: nextBalance } : a
+            a.id === account.accountId ? { ...a, balance: plan.nextBalance } : a
           ),
           transactions: [
             {
-              id: `txn_${nowMs}`,
+              id: `txn_${nowMs}_${Math.floor(100 + Math.random() * 900)}`,
               accountId: account.accountId,
               accountLabel: account.accountLabel,
               direction: mode === 'add' ? 'receive' : 'send',
               channel: 'Admin Adjustment',
-              counterparty,
+              counterparty: plan.counterparty,
               currency: account.currency,
-              amount,
+              amount: plan.amount,
               reference,
-              note,
+              note: plan.note,
+              transferType: plan.transferType,
+              recipientBank: 'GCB Bank PLC',
+              senderAccountNumber: account.accountNumber,
+              fee: 0,
+              balanceAfter: plan.nextBalance,
+              status: 'completed',
               createdAtMs: nowMs,
             },
             ...prev.transactions,
           ],
         }));
-        return nextBalance;
+        return plan.nextBalance;
       }
 
       if (!isVerifiedAdmin) {
@@ -1580,35 +1705,68 @@ export function useBankingSandbox() {
 
       const txnId = `txn_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`;
       const accPath = `users/${account.ownerId}/web_accounts/${account.accountId}`;
-      const batch = writeBatch(db);
-      batch.update(
-        doc(db, 'users', account.ownerId, 'web_accounts', account.accountId),
-        {
-          balance: nextBalance,
-          updatedAt: serverTimestamp(),
-        }
-      );
-      batch.set(doc(db, 'users', account.ownerId, 'web_transactions', txnId), {
-        userId: account.ownerId,
-        accountId: account.accountId,
-        accountLabel: account.accountLabel,
-        direction: mode === 'add' ? 'receive' : 'send',
-        channel: 'Admin Adjustment',
-        counterparty,
-        currency: account.currency,
-        amount,
-        reference,
-        note,
-        createdAt: serverTimestamp(),
-      });
+      const accRef = doc(db, 'users', account.ownerId, 'web_accounts', account.accountId);
+      const txnRef = doc(db, 'users', account.ownerId, 'web_transactions', txnId);
+      let finalBalance = plan.nextBalance;
 
       try {
-        await batch.commit();
+        await runTransaction(db, async (tx) => {
+          const accSnap = await tx.get(accRef);
+          if (!accSnap.exists()) {
+            throw new Error('Customer account no longer exists.');
+          }
+          const liveAcc = accSnap.data() as {
+            balance: number;
+            accountLabel?: string;
+            accountNumber?: string;
+            currency?: SandboxCurrency;
+          };
+          const livePlan = validateAndComputeAdminAdjustment({
+            currentBalance: liveAcc.balance ?? account.balance,
+            currency: liveAcc.currency ?? account.currency,
+            mode,
+            amount: params.amount,
+            note: params.note,
+          });
+          finalBalance = livePlan.nextBalance;
+
+          tx.update(accRef, {
+            balance: livePlan.nextBalance,
+            updatedAt: serverTimestamp(),
+          });
+          tx.set(txnRef, {
+            userId: account.ownerId,
+            accountId: account.accountId,
+            accountLabel: liveAcc.accountLabel || account.accountLabel,
+            direction: mode === 'add' ? 'receive' : 'send',
+            channel: 'Admin Adjustment',
+            counterparty: livePlan.counterparty,
+            currency: liveAcc.currency ?? account.currency,
+            amount: livePlan.amount,
+            reference,
+            note: livePlan.note,
+            transferType: livePlan.transferType,
+            recipientBank: 'GCB Bank PLC',
+            senderAccountNumber: liveAcc.accountNumber || account.accountNumber,
+            fee: 0,
+            balanceAfter: livePlan.nextBalance,
+            status: 'completed',
+            createdAt: serverTimestamp(),
+          });
+        });
       } catch (error) {
+        if (
+          error instanceof Error &&
+          (error.message.includes('Cannot reduce') ||
+            error.message.includes('maximum limit') ||
+            error.message.includes('no longer exists'))
+        ) {
+          throw error;
+        }
         handleFirestoreError(error, OperationType.WRITE, accPath);
       }
 
-      return nextBalance;
+      return finalBalance;
     },
     [isVerifiedAdmin]
   );
@@ -1827,7 +1985,9 @@ export function useBankingSandbox() {
         ownerIds.map(async (ownerId) => {
           const txnsPath = `users/${ownerId}/web_transactions`;
           try {
-            const snap = await getDocs(query(collection(db, txnsPath), limit(40)));
+            const snap = await getDocs(
+              query(collection(db, txnsPath), orderBy('createdAt', 'desc'), limit(40))
+            );
             snap.docs.forEach((d) => {
               const data = d.data() as {
                 accountId: string;
@@ -1901,36 +2061,41 @@ export function useBankingSandbox() {
       const { item, nextStatus } = params;
       const txn = item.transaction;
       const currentStatus = txn.status ?? 'completed';
-      if (currentStatus === nextStatus) return;
-      if (currentStatus === 'cancelled') {
-        throw new Error('Cancelled and refunded withdrawals cannot be modified.');
-      }
-
-      const refundTotal = round2(txn.amount + (txn.fee ?? 0));
-      const baseNote = txn.note.replace(/\s*\[(Held|Released|Cancelled).*?\]$/i, '').trim();
-      const statusSuffix =
-        nextStatus === 'pending'
-          ? '[Held on Pending by Admin]'
-          : nextStatus === 'completed'
-          ? '[Released by Admin]'
-          : '[Cancelled & Refunded by Admin]';
-      const nextNote = [baseNote, statusSuffix]
-        .filter(Boolean)
-        .join(' ')
-        .slice(0, 140);
+      const initialCheck = validateAndComputeMomoStatusTransition({
+        currentStatus,
+        nextStatus,
+        amount: txn.amount,
+        fee: txn.fee,
+        existingNote: txn.note,
+      });
+      if (!initialCheck.changed) return;
 
       if (item.storageScope === 'local') {
+        const matchedAcc = localState.accounts.find((a) => a.id === txn.accountId);
+        const localTransition = validateAndComputeMomoStatusTransition({
+          currentStatus,
+          nextStatus,
+          amount: txn.amount,
+          fee: txn.fee,
+          existingNote: txn.note,
+          currentAccountBalance: matchedAcc?.balance,
+        });
         setLocalState((prev) => ({
           accounts:
             nextStatus === 'cancelled'
               ? prev.accounts.map((a) =>
                   a.id === txn.accountId
-                    ? { ...a, balance: round2(a.balance + refundTotal) }
+                    ? {
+                        ...a,
+                        balance: round2(a.balance + localTransition.refundTotal),
+                      }
                     : a
                 )
               : prev.accounts,
           transactions: prev.transactions.map((t) =>
-            t.id === txn.id ? { ...t, status: nextStatus, note: nextNote } : t
+            t.id === txn.id
+              ? { ...t, status: nextStatus, note: localTransition.nextNote }
+              : t
           ),
         }));
         return;
@@ -1941,35 +2106,73 @@ export function useBankingSandbox() {
       }
 
       const txnPath = `users/${item.ownerId}/web_transactions/${txn.id}`;
-      const batch = writeBatch(db);
-      batch.update(doc(db, 'users', item.ownerId, 'web_transactions', txn.id), {
-        status: nextStatus,
-        note: nextNote,
-      });
-
-      if (nextStatus === 'cancelled') {
-        const accRef = doc(db, 'users', item.ownerId, 'web_accounts', txn.accountId);
-        const accSnap = await getDoc(accRef);
-        if (accSnap.exists()) {
-          const currentBalance = (accSnap.data() as { balance: number }).balance ?? 0;
-          const refundedBalance = round2(currentBalance + refundTotal);
-          if (refundedBalance > 10000000) {
-            throw new Error('Refund exceeds maximum account balance limit.');
-          }
-          batch.update(accRef, {
-            balance: refundedBalance,
-            updatedAt: serverTimestamp(),
-          });
-        }
-      }
+      const txnRef = doc(db, 'users', item.ownerId, 'web_transactions', txn.id);
+      const accRef = doc(db, 'users', item.ownerId, 'web_accounts', txn.accountId);
 
       try {
-        await batch.commit();
+        await runTransaction(db, async (tx) => {
+          const liveTxnSnap = await tx.get(txnRef);
+          if (!liveTxnSnap.exists()) {
+            throw new Error('Mobile Money transaction no longer exists.');
+          }
+          const liveTxn = liveTxnSnap.data() as {
+            status?: TransactionStatus;
+            amount: number;
+            fee?: number;
+            note?: string;
+          };
+          const liveStatus: TransactionStatus = liveTxn.status ?? 'completed';
+
+          let currentAccBal: number | undefined;
+          let accExists = false;
+          if (nextStatus === 'cancelled') {
+            const liveAccSnap = await tx.get(accRef);
+            if (liveAccSnap.exists()) {
+              accExists = true;
+              currentAccBal =
+                (liveAccSnap.data() as { balance?: number }).balance ?? 0;
+            }
+          }
+
+          const liveTransition = validateAndComputeMomoStatusTransition({
+            currentStatus: liveStatus,
+            nextStatus,
+            amount: liveTxn.amount,
+            fee: liveTxn.fee,
+            existingNote: liveTxn.note ?? txn.note,
+            currentAccountBalance: currentAccBal,
+          });
+          if (!liveTransition.changed) return;
+
+          tx.update(txnRef, {
+            status: nextStatus,
+            note: liveTransition.nextNote,
+          });
+
+          if (
+            nextStatus === 'cancelled' &&
+            accExists &&
+            liveTransition.refundedBalance !== undefined
+          ) {
+            tx.update(accRef, {
+              balance: liveTransition.refundedBalance,
+              updatedAt: serverTimestamp(),
+            });
+          }
+        });
       } catch (error) {
+        if (
+          error instanceof Error &&
+          (error.message.includes('Cancelled and refunded') ||
+            error.message.includes('maximum account balance') ||
+            error.message.includes('no longer exists'))
+        ) {
+          throw error;
+        }
         handleFirestoreError(error, OperationType.UPDATE, txnPath);
       }
     },
-    [isVerifiedAdmin]
+    [isVerifiedAdmin, localState.accounts]
   );
 
   const signOutAccount = useCallback(async () => {

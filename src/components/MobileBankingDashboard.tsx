@@ -77,6 +77,7 @@ import { GcbLogo, QrCodeGraphic } from './BrandAssets';
 import { GcbSignUpFlow } from './GcbSignUpFlow';
 import { TransferRail, TransferSystem } from './TransferSystem';
 import { TransactionDetailModal } from './TransactionDetailModal';
+import { buildTokenizedBillNote } from '../utils/transactionEngine';
 
 export type DashboardTab = 'home' | 'payments' | 'cards' | 'help' | 'more';
 
@@ -97,6 +98,8 @@ type WorkbenchAction =
         accountNumber?: string;
         bankName?: string;
         routingCode?: string;
+        amount?: number;
+        note?: string;
       } | null;
       presetKey?: number;
     }
@@ -776,23 +779,12 @@ export function MobileBankingDashboard({
     }
 
     const billTitle = workbench.type === 'tx' ? workbench.title : txChannel;
-    const titleLower = billTitle.toLowerCase();
-    const counterpartyLower = txCounterparty.toLowerCase();
-    let finalNote = txNote.trim();
-
-    if (txDirection === 'send') {
-      if (titleLower.includes('cardless')) {
-        const otp = `${Math.floor(100 + Math.random() * 900)}-${Math.floor(100 + Math.random() * 900)}`;
-        finalNote = `${finalNote ? `${finalNote} · ` : ''}ATM Cash-Out Token: ${otp} (Valid 24h)`;
-      } else if (
-        titleLower.includes('ecg') ||
-        counterpartyLower.includes('ecg')
-      ) {
-        const seg = () => String(Math.floor(1000 + Math.random() * 9000));
-        const meterToken = `${seg()}-${seg()}-${seg()}-${seg()}-${seg()}`;
-        finalNote = `${finalNote ? `${finalNote} · ` : ''}ECG Token: ${meterToken}`;
-      }
-    }
+    const finalNote = buildTokenizedBillNote({
+      billTitle,
+      counterparty: txCounterparty,
+      direction: txDirection,
+      userNote: txNote,
+    });
 
     setSubmittingTx(true);
     try {
@@ -4568,10 +4560,12 @@ export function MobileBankingDashboard({
             type: 'gcb-transfer',
             initialRail: rail,
             prefillRecipient: {
-              name: txn.counterparty,
+              name: txn.counterparty.replace(/\s*\([^)]*\)\s*$/, '').trim(),
               accountNumber: txn.recipientAccount || '',
               bankName: txn.recipientBank || '',
               routingCode: txn.routingCode || '',
+              amount: txn.amount,
+              note: txn.note,
             },
           });
         }}

@@ -151,6 +151,8 @@ export function GuidesSection({
       accountNumber?: string;
       bankName?: string;
       routingCode?: string;
+      amount?: number;
+      note?: string;
     } | null;
     key: number;
   }>({ rail: 'gcb', prefillRecipient: null, key: 0 });
@@ -193,13 +195,19 @@ export function GuidesSection({
     else if (type.includes('other local') || type.includes('gip')) rail = 'local_bank';
     else if (ch === 'PAPSS Cross-Border' || ch === 'SWIFT Wire') rail = 'international';
 
+    const cleanCounterparty = txn.counterparty
+      .replace(/\s*\((WEB-[A-Z]{3}-[0-9]{4,8}|[0-9]{10,16})\)\s*$/i, '')
+      .trim();
+
     setTransferPreset((prev) => ({
       rail,
       prefillRecipient: {
-        name: txn.counterparty,
+        name: cleanCounterparty || txn.counterparty,
         accountNumber: txn.recipientAccount || '',
         bankName: txn.recipientBank || '',
         routingCode: txn.routingCode || '',
+        amount: txn.amount > 0 ? txn.amount : undefined,
+        note: txn.note || '',
       },
       key: prev.key + 1,
     }));

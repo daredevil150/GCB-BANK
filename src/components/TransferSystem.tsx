@@ -31,6 +31,14 @@ import {
   SandboxCurrency,
   SandboxTransaction,
 } from '../hooks/useBankingSandbox';
+import {
+  isValidWalletPhone,
+  MAX_ACCOUNT_BALANCE,
+  MAX_TRANSACTION_AMOUNT,
+  normalizeAccountNumber,
+  normalizeWalletPhone,
+  round2,
+} from '../utils/transactionEngine';
 
 export type TransferRail =
   | 'gcb'
@@ -65,6 +73,8 @@ interface TransferSystemProps {
     accountNumber?: string;
     bankName?: string;
     routingCode?: string;
+    amount?: number;
+    note?: string;
   } | null;
   onLookupGcbAccount: (
     accountNumber: string
@@ -179,10 +189,6 @@ function formatMoney(currency: SandboxCurrency, amount: number): string {
   })}`;
 }
 
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
 function loadSavedBeneficiaries(): SavedTransferBeneficiary[] {
   try {
     const raw = localStorage.getItem(BENEFICIARIES_STORAGE_KEY);
@@ -267,6 +273,7 @@ export function TransferSystem({
   const [confirmedReview, setConfirmedReview] = useState(false);
 
   // Execution state
+  const [reviewing, setReviewing] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [receiptTxn, setReceiptTxn] = useState<SandboxTransaction | null>(null);
@@ -309,14 +316,28 @@ export function TransferSystem({
 
   useEffect(() => {
     if (!prefillRecipient) return;
+    if (typeof prefillRecipient.amount === 'number' && prefillRecipient.amount > 0) {
+      setAmountInput(prefillRecipient.amount.toFixed(2));
+    }
+    if (typeof prefillRecipient.note === 'string' && prefillRecipient.note.trim()) {
+      setNarration(prefillRecipient.note.trim().slice(0, 100));
+    }
     if (initialRail === 'momo') {
+      setMomoMode('other');
       setMomoName(prefillRecipient.name ?? '');
       setMomoPhone(prefillRecipient.accountNumber ?? '');
       if (prefillRecipient.bankName) {
         setMomoProvider(prefillRecipient.bankName);
       }
     } else if (initialRail === 'gcb') {
-      setGcbTargetNumber(prefillRecipient.accountNumber ?? '');
+      const accNum = prefillRecipient.accountNumber ?? '';
+      setGcbTargetNumber(accNum);
+      setGcbLookupResult(null);
+      if (accNum.trim()) {
+        void onLookupGcbAccount(accNum.trim()).then((res) => {
+          if (res) setGcbLookupResult(res);
+        });
+      }
     } else if (initialRail === 'local_bank') {
       setLocalBankHolder(prefillRecipient.name ?? '');
       setLocalBankAccount(prefillRecipient.accountNumber ?? '');
@@ -328,8 +349,19 @@ export function TransferSystem({
       setIntlAccountIban(prefillRecipient.accountNumber ?? '');
       setIntlBankName(prefillRecipient.bankName ?? '');
       setIntlSwiftCode(prefillRecipient.routingCode ?? '');
+    } else if (initialRail === 'receive') {
+      if (prefillRecipient.name) setReceiveSenderName(prefillRecipient.name);
+      if (prefillRecipient.accountNumber) {
+        setReceiveRefAccount(prefillRecipient.accountNumber);
+      }
+      if (
+        prefillRecipient.bankName &&
+        RECEIVE_SOURCES.some((s) => s.label === prefillRecipient.bankName)
+      ) {
+        setReceiveSource(prefillRecipient.bankName);
+      }
     }
-  }, [prefillRecipient, initialRail]);
+  }, [prefillRecipient, initialRail, onLookupGcbAccount]);
 
   useEffect(() => {
     if (
@@ -422,7 +454,9 @@ export function TransferSystem({
     }
   };
 
-  const buildReviewSummary = () => {
+  const buildReviewSummary = (
+    resolvedGcbLookup: GcbAccountLookupResult | null = gcbLookupResult
+  ) => {
     if (!sourceAccount) {
       throw new Error('Select or open a GCB account first.');
     }
@@ -431,8 +465,13 @@ export function TransferSystem({
         'This account verification was restricted by Admin and cannot send transfers.'
       );
     }
-    if (parsedAmount <= 0 || parsedAmount > 1000000) {
+    if (parsedAmount <= 0 || parsedAmount > MAX_TRANSACTION_AMOUNT) {
       throw new Error('Enter a valid amount between 0.01 and 1,000,000.');
+    }
+    if (rail === 'receive' && remainingBalance > MAX_ACCOUNT_BALANCE) {
+      throw new Error(
+        'This deposit would exceed the maximum account balance limit of 10,000,000.'
+      );
     }
     if (rail !== 'receive' && totalDebit > sourceAccount.balance) {
       throw new Error(
@@ -447,24 +486,27 @@ export function TransferSystem({
     }
 
     if (rail === 'gcb') {
-      const cleaned = gcbTargetNumber.trim();
+      const cleaned = normalizeAccountNumber(gcbTargetNumber);
       if (cleaned.length < 10) {
         throw new Error('Enter a valid beneficiary GCB account number.');
       }
-      if (cleaned === sourceAccount.accountNumber) {
+      if (cleaned === normalizeAccountNumber(sourceAccount.accountNumber)) {
         throw new Error('From Account and To Account must be different.');
       }
       if (
-        gcbLookupResult &&
-        gcbLookupResult.currency !== sourceAccount.currency
+        resolvedGcbLookup &&
+        resolvedGcbLookup.currency !== sourceAccount.currency
       ) {
         throw new Error(
-          `Currency mismatch: destination account is ${gcbLookupResult.currency}, source is ${sourceAccount.currency}.`
+          `Currency mismatch: destination account is ${resolvedGcbLookup.currency}, source is ${sourceAccount.currency}.`
         );
+      }
+      if (resolvedGcbLookup?.verificationStatus === 'rejected') {
+        throw new Error('Destination GCB account is currently restricted.');
       }
       return {
         railLabel: 'GCB-to-GCB Instant Transfer',
-        recipientName: gcbLookupResult?.ownerName || 'GCB Account Holder',
+        recipientName: resolvedGcbLookup?.ownerName || 'GCB Account Holder',
         recipientBank: 'GCB Bank PLC',
         recipientAccount: cleaned,
         routingCode: 'GHCBGHAC',
@@ -480,6 +522,14 @@ export function TransferSystem({
           'No matching-currency destination account available. Open another free account or use GCB-to-GCB.'
         );
       }
+      if (target.verificationStatus === 'rejected') {
+        throw new Error('Destination GCB account is currently restricted.');
+      }
+      if (round2(target.balance + parsedAmount) > MAX_ACCOUNT_BALANCE) {
+        throw new Error(
+          'Destination account balance would exceed the maximum limit of 10,000,000.'
+        );
+      }
       return {
         railLabel: 'Own Account Transfer',
         recipientName: target.accountLabel,
@@ -493,8 +543,8 @@ export function TransferSystem({
     }
 
     if (rail === 'momo') {
-      const cleanedPhone = momoPhone.trim().replace(/\s+/g, '');
-      if (!/^[0-9+]{9,15}$/.test(cleanedPhone)) {
+      const cleanedPhone = normalizeWalletPhone(momoPhone);
+      if (!isValidWalletPhone(cleanedPhone)) {
         throw new Error('Enter a valid mobile money wallet number (e.g. 0241234567).');
       }
       const holder =
@@ -592,17 +642,42 @@ export function TransferSystem({
     };
   };
 
-  const handleProceedToReview = (e: React.FormEvent) => {
+  const handleProceedToReview = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setReviewing(true);
     try {
-      buildReviewSummary();
+      let activeLookup = gcbLookupResult;
+      if (rail === 'gcb') {
+        const normalizedTarget = normalizeAccountNumber(gcbTargetNumber);
+        if (normalizedTarget.length < 10) {
+          throw new Error('Enter a valid beneficiary GCB account number.');
+        }
+        if (
+          !activeLookup ||
+          normalizeAccountNumber(activeLookup.accountNumber) !== normalizedTarget
+        ) {
+          const lookedUp = await onLookupGcbAccount(normalizedTarget);
+          if (!lookedUp) {
+            setGcbLookupResult(null);
+            throw new Error(
+              'Beneficiary GCB account not found. Enter an active 13-digit GCB or WEB account number.'
+            );
+          }
+          setGcbLookupResult(lookedUp);
+          setGcbLookupError(null);
+          activeLookup = lookedUp;
+        }
+      }
+      buildReviewSummary(activeLookup);
       setConfirmedReview(false);
       setStage('review');
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : 'Check your transfer details.'
       );
+    } finally {
+      setReviewing(false);
     }
   };
 
@@ -804,7 +879,7 @@ export function TransferSystem({
     const total = isSend ? receiptTxn.amount + fee : receiptTxn.amount;
 
     return (
-      <div className="space-y-4">
+      <div className="gcb-printable-receipt space-y-4">
         <div
           className={`p-5 rounded-2xl border text-center space-y-2 ${
             isPending
@@ -928,9 +1003,12 @@ export function TransferSystem({
               </dd>
             </div>
           </dl>
+          <p className="hidden print:block pt-4 mt-2 border-t border-neutral-200 text-[11px] text-neutral-500 text-center">
+            Generated by GCB Bank PLC Digital Banking · Toll-Free: 0800 422 422 · SWIFT: GHCBGHAC
+          </p>
         </div>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="print:hidden grid grid-cols-2 gap-2.5">
           <button
             type="button"
             onClick={() => void handleCopyReceipt()}
@@ -959,7 +1037,7 @@ export function TransferSystem({
           </button>
         </div>
 
-        <div className="flex flex-col sm:flex-row gap-2.5">
+        <div className="print:hidden flex flex-col sm:flex-row gap-2.5">
           <button
             type="button"
             onClick={() => {
@@ -1924,7 +2002,12 @@ export function TransferSystem({
             <button
               type="button"
               onClick={() => {
-                const maxSendable = round2(Math.max(0, sourceAccount.balance - activeFee));
+                const maxSendable = round2(
+                  Math.min(
+                    MAX_TRANSACTION_AMOUNT,
+                    Math.max(0, sourceAccount.balance - activeFee)
+                  )
+                );
                 setAmountInput(maxSendable.toFixed(2));
               }}
               className="text-[11px] font-bold text-[#B45309] hover:underline"
@@ -1932,7 +2015,12 @@ export function TransferSystem({
               Send Max (
               {formatMoney(
                 sourceAccount.currency,
-                round2(Math.max(0, sourceAccount.balance - activeFee))
+                round2(
+                  Math.min(
+                    MAX_TRANSACTION_AMOUNT,
+                    Math.max(0, sourceAccount.balance - activeFee)
+                  )
+                )
               )}
               )
             </button>
@@ -2064,10 +2152,13 @@ export function TransferSystem({
 
       <button
         type="submit"
-        className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-[#43525E] hover:bg-[#34414B] text-white text-xs sm:text-sm font-bold rounded-xl transition-colors"
+        disabled={reviewing}
+        className="min-h-[48px] w-full inline-flex items-center justify-center gap-2 px-4 py-3 bg-[#43525E] hover:bg-[#34414B] disabled:opacity-60 text-white text-xs sm:text-sm font-bold rounded-xl transition-colors"
       >
         <span>
-          {rail === 'receive'
+          {reviewing
+            ? 'Verifying Account...'
+            : rail === 'receive'
             ? 'Review Deposit Details'
             : 'Review Transfer Details'}
         </span>
