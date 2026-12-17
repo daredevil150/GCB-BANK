@@ -189,4 +189,13 @@ export const DIRTY_DOZEN_SCENARIOS: RuleTestScenario[] = [
     expected: 'PERMISSION_DENIED',
     reason: 'phoneNumber must match ^[+0-9][0-9]{8,18}$ when supplied.',
   },
+  {
+    id: 'dd-23',
+    name: 'Unsafe javascript: URI scheme on app download link',
+    collectionPath: '/app_links/gcb-mobile',
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+    reason: 'googlePlayUrl and appStoreUrl must match ^https?://[^\\s]+$ (8–2048 chars).',
+  },
 ];
+

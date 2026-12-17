@@ -35,8 +35,27 @@ interface AppDownloadSectionProps {
   appOverrides: Record<string, AppLinkOverride>;
 }
 
-const GOOGLE_PLAY_REGEX = /^https:\/\/play\.google\.com\/store\/apps\/.+$/;
-const APP_STORE_REGEX = /^https:\/\/apps\.apple\.com\/.+$/;
+export const SAFE_DOWNLOAD_URL_REGEX = /^https?:\/\/[^\s]+$/;
+
+export function isValidDownloadUrl(value: string): boolean {
+  const trimmed = value.trim();
+  if (trimmed.length < 8 || trimmed.length > 2048 || !SAFE_DOWNLOAD_URL_REGEX.test(trimmed)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+export function sanitizeDownloadHref(value: string | undefined, fallback: string): string {
+  if (value && isValidDownloadUrl(value)) {
+    return value.trim();
+  }
+  return fallback;
+}
 
 export function AppDownloadSection({ appOverrides }: AppDownloadSectionProps) {
   const [selectedAppId, setSelectedAppId] = useState<'gcb-mobile' | 'g-money'>('gcb-mobile');
@@ -71,9 +90,9 @@ export function AppDownloadSection({ appOverrides }: AppDownloadSectionProps) {
   const activeApp: MobileAppInfo = override
     ? {
         ...baseApp,
-        googlePlayUrl: override.googlePlayUrl,
-        appStoreUrl: override.appStoreUrl,
-        versionNote: override.versionNote,
+        googlePlayUrl: sanitizeDownloadHref(override.googlePlayUrl, baseApp.googlePlayUrl),
+        appStoreUrl: sanitizeDownloadHref(override.appStoreUrl, baseApp.appStoreUrl),
+        versionNote: override.versionNote || baseApp.versionNote,
       }
     : baseApp;
 
@@ -106,16 +125,16 @@ export function AppDownloadSection({ appOverrides }: AppDownloadSectionProps) {
     const cleanIos = iosInput.trim();
     const cleanNote = noteInput.trim();
 
-    if (!GOOGLE_PLAY_REGEX.test(cleanPlay) || cleanPlay.length < 35 || cleanPlay.length > 300) {
+    if (!isValidDownloadUrl(cleanPlay)) {
       setLinkError(
-        'Google Play link must start with https://play.google.com/store/apps/ (35–300 characters).'
+        'Android download link must be a valid http:// or https:// URL (8–2048 characters).'
       );
       return;
     }
 
-    if (!APP_STORE_REGEX.test(cleanIos) || cleanIos.length < 25 || cleanIos.length > 300) {
+    if (!isValidDownloadUrl(cleanIos)) {
       setLinkError(
-        'Apple App Store link must start with https://apps.apple.com/ (25–300 characters).'
+        'iOS download link must be a valid http:// or https:// URL (8–2048 characters).'
       );
       return;
     }
@@ -136,7 +155,7 @@ export function AppDownloadSection({ appOverrides }: AppDownloadSectionProps) {
         updatedBy: user.uid,
         updatedAt: serverTimestamp(),
       });
-      setLinkSavedMsg(`Updated official store links for ${activeApp.name}.`);
+      setLinkSavedMsg(`Updated download links for ${activeApp.name}.`);
       setEditingLinks(false);
     } catch (error) {
       handleFirestoreError(error, OperationType.WRITE, path);
@@ -220,7 +239,7 @@ export function AppDownloadSection({ appOverrides }: AppDownloadSectionProps) {
                         className="min-h-[44px] sm:min-h-0 inline-flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 bg-white/10 hover:bg-white/20 border border-white/15 rounded-lg text-xs font-semibold text-[#F5B316] transition-colors whitespace-nowrap"
                       >
                         <Pencil className="w-3.5 h-3.5" />
-                        <span>{editingLinks ? 'Close Editor' : 'Edit Store Links'}</span>
+                        <span>{editingLinks ? 'Close Editor' : 'Edit Download Links'}</span>
                       </button>
                     )}
                   </div>
@@ -248,7 +267,7 @@ export function AppDownloadSection({ appOverrides }: AppDownloadSectionProps) {
                   >
                     <div className="flex items-center justify-between gap-2">
                       <p className="text-xs font-semibold text-[#F5B316]">
-                        Admin · Update {activeApp.name} Store Links
+                        Admin · Update {activeApp.name} Download Links (Any http/https URL)
                       </p>
                       {override && (
                         <button
@@ -268,15 +287,15 @@ export function AppDownloadSection({ appOverrides }: AppDownloadSectionProps) {
                         htmlFor="admin-play-url"
                         className="block text-[11px] font-semibold text-neutral-300 mb-1"
                       >
-                        Google Play Store URL
+                        Android Download URL (Play Store or Any Direct Link)
                       </label>
                       <input
                         id="admin-play-url"
                         type="url"
                         value={playInput}
                         onChange={(e) => setPlayInput(e.target.value)}
-                        placeholder="https://play.google.com/store/apps/details?id=..."
-                        maxLength={300}
+                        placeholder="https://example.com/gcb-mobile-android"
+                        maxLength={2048}
                         className="w-full px-3 py-2 bg-neutral-900 border border-neutral-700 rounded-lg text-xs font-mono text-white focus:outline-none focus:ring-2 focus:ring-[#F5B316]"
                       />
                     </div>
@@ -286,15 +305,15 @@ export function AppDownloadSection({ appOverrides }: AppDownloadSectionProps) {
                         htmlFor="admin-ios-url"
                         className="block text-[11px] font-semibold text-neutral-300 mb-1"
                       >
-                        Apple App Store URL
+                        iOS Download URL (App Store or Any Direct Link)
                       </label>
                       <input
                         id="admin-ios-url"
                         type="url"
                         value={iosInput}
                         onChange={(e) => setIosInput(e.target.value)}
-                        placeholder="https://apps.apple.com/..."
-                        maxLength={300}
+                        placeholder="https://example.com/gcb-mobile-ios"
+                        maxLength={2048}
                         className="w-full px-3 py-2 bg-neutral-900 border border-neutral-700 rounded-lg text-xs font-mono text-white focus:outline-none focus:ring-2 focus:ring-[#F5B316]"
                       />
                     </div>
@@ -336,7 +355,7 @@ export function AppDownloadSection({ appOverrides }: AppDownloadSectionProps) {
                         disabled={savingLinks}
                         className="px-4 py-1.5 bg-[#F5B316] hover:bg-[#E0A10B] disabled:opacity-60 text-neutral-950 text-xs font-semibold rounded-lg"
                       >
-                        {savingLinks ? 'Saving...' : 'Save Store Links'}
+                        {savingLinks ? 'Saving...' : 'Save Download Links'}
                       </button>
                     </div>
                   </form>

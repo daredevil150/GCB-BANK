@@ -34,6 +34,17 @@ export default defineConfig(() => {
           if (fs.existsSync(indexHtml)) {
             fs.copyFileSync(indexHtml, fallbackHtml);
           }
+          const noJekyll = path.resolve(distDir, '.nojekyll');
+          if (fs.existsSync(distDir) && !fs.existsSync(noJekyll)) {
+            fs.writeFileSync(noJekyll, '');
+          }
+          // Mirror the relative-path production bundle into docs/ so GitHub Pages
+          // "Deploy from a branch" (main -> /docs) works out of the box.
+          const docsDir = path.resolve(__dirname, 'docs');
+          if (fs.existsSync(distDir)) {
+            fs.rmSync(docsDir, {recursive: true, force: true});
+            fs.cpSync(distDir, docsDir, {recursive: true, force: true});
+          }
         },
       },
     ],

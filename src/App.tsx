@@ -244,6 +244,7 @@ export default function App() {
           onUpdateServiceControls={sandbox.adminUpdateServiceControls}
           onFetchMomoWithdrawals={sandbox.adminFetchMomoWithdrawals}
           onUpdateMomoStatus={sandbox.adminUpdateMomoTransactionStatus}
+          appOverrides={appOverrides}
         />
       </>
     );
@@ -362,6 +363,7 @@ export default function App() {
         onUpdateServiceControls={sandbox.adminUpdateServiceControls}
         onFetchMomoWithdrawals={sandbox.adminFetchMomoWithdrawals}
         onUpdateMomoStatus={sandbox.adminUpdateMomoTransactionStatus}
+        appOverrides={appOverrides}
       />
 
       {/* Top Menu Information Modal */}

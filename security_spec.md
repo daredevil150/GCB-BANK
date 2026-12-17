@@ -11,6 +11,7 @@
 8. **Non-PII GCB Directory & Cross-User Transfer Vouchers**: `/gcb_account_directory/{accountNumber}` stores zero PII (no email, phone, or balance), allows `get` by verified users for exact account-number lookup while restricting `list` strictly to `isAdmin()`. `/gcb_transfers/{transferId}` requires `senderUid == request.auth.uid`, `status == 'pending'` on creation, atomic debit on sender's account, and only `recipientUid` (with `existsAfter` crediting recipient's account) or `isAdmin()` may transition `pending -> credited`.
 9. **GCB Customer Sign-Up Profile PII Isolation**: `/users/{userId}/profile/{profileId}` (`profileId == 'enrollment'`) stores personal enrollment metadata (`fullName`, `birthdate`, `phoneNumber` matching `^[+0-9][0-9]{8,18}$`, `faceVerified`, `ghanaCardNumber` matching `^GHA-[0-9]{9}-[0-9]$`) strictly readable and writable only by `isOwner(userId) || isAdmin()`, enforces `faceVerified == true` on creation, and binds timestamps to `request.time`. Phone numbers never appear in `/gcb_account_directory`.
 10. **Service Controls & Admin Transaction Queue Governance**: `/service_controls/banking_status` is publicly readable for live dashboard maintenance banners and MoMo pause notices, while writes (`create`, `update`, `delete`) require `isAdmin()`. On `/users/{userId}/web_transactions/{transactionId}`, only `isAdmin()` may `update` `'status'` (`'completed' | 'pending' | 'cancelled'`) and `'note'`, with all monetary fields immutable.
+11. **Admin-Managed App Download Links**: `/app_links/{appId}` (`appId in ['gcb-mobile', 'g-money']`) allows verified admins (`isAdmin()`) to set any valid `http://` or `https://` download link (8–2048 chars, matching `^https?://[^\\s]+$`) while unconditionally rejecting non-admin writes and unsafe URI schemes (`javascript:`, `data:`).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Unauthenticated Document Write**: `{ title: "Fake Tariff", mimeType: "application/pdf" }` without `request.auth` -> `PERMISSION_DENIED`.
@@ -34,4 +35,6 @@
 19. **Non-Admin Service Control Write**: Non-admin user attempts to update `/service_controls/banking_status` banner or MoMo pause flag -> `PERMISSION_DENIED`.
 20. **Non-Admin Transaction Status Tamper**: Account owner attempts to update `/users/userA/web_transactions/txn1` status from `'pending'` to `'completed'` -> `PERMISSION_DENIED`.
 21. **Invalid Profile Phone Number**: User attempts to create `/users/userA/profile/enrollment` with malformed `phoneNumber: "abc"` -> `PERMISSION_DENIED`.
+22. **Unsafe App Download Link Scheme**: Admin or attacker attempts to save `googlePlayUrl: "javascript:alert(1)"` on `/app_links/gcb-mobile` -> `PERMISSION_DENIED`.
+
 

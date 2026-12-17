@@ -178,7 +178,7 @@
     },
     "AppStoreConfig": {
       "title": "AppStoreConfig",
-      "description": "Official Google Play Store and Apple App Store download URLs managed by verified admins.",
+      "description": "Android and iOS app download URLs managed by verified admins (any valid http/https link).",
       "type": "object",
       "properties": {
         "appId": {
@@ -187,15 +187,15 @@
         },
         "googlePlayUrl": {
           "type": "string",
-          "minLength": 35,
-          "maxLength": 300,
-          "pattern": "^https://play\\.google\\.com/store/apps/.*$"
+          "minLength": 8,
+          "maxLength": 2048,
+          "pattern": "^https?://[^\\s]+$"
         },
         "appStoreUrl": {
           "type": "string",
-          "minLength": 25,
-          "maxLength": 300,
-          "pattern": "^https://apps\\.apple\\.com/.*$"
+          "minLength": 8,
+          "maxLength": 2048,
+          "pattern": "^https?://[^\\s]+$"
         },
         "versionNote": {
           "type": "string",

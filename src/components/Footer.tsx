@@ -2,6 +2,7 @@ import React from 'react';
 import { ExternalLink } from 'lucide-react';
 import { GcbLogo } from './BrandAssets';
 import { MOBILE_APPS } from '../data/gcbData';
+import { sanitizeDownloadHref } from './AppDownloadSection';
 
 interface FooterProps {
   onNavigate: (sectionId: string) => void;
@@ -17,8 +18,8 @@ export function Footer({
   appStoreUrl,
 }: FooterProps) {
   const gcbMobile = MOBILE_APPS[0];
-  const resolvedPlayUrl = googlePlayUrl || gcbMobile.googlePlayUrl;
-  const resolvedIosUrl = appStoreUrl || gcbMobile.appStoreUrl;
+  const resolvedPlayUrl = sanitizeDownloadHref(googlePlayUrl, gcbMobile.googlePlayUrl);
+  const resolvedIosUrl = sanitizeDownloadHref(appStoreUrl, gcbMobile.appStoreUrl);
 
   return (
     <footer className="bg-[#1B1D20] text-neutral-300">

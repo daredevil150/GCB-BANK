@@ -134,13 +134,13 @@ service cloud.firestore {
         && data.keys().hasOnly(['appId', 'googlePlayUrl', 'appStoreUrl', 'versionNote', 'updatedBy', 'updatedAt'])
         && data.appId in ['gcb-mobile', 'g-money']
         && data.googlePlayUrl is string
-        && data.googlePlayUrl.size() >= 35
-        && data.googlePlayUrl.size() <= 300
-        && data.googlePlayUrl.matches('^https://play\\.google\\.com/store/apps/.*$')
+        && data.googlePlayUrl.size() >= 8
+        && data.googlePlayUrl.size() <= 2048
+        && data.googlePlayUrl.matches('^https?://[^\\s]+$')
         && data.appStoreUrl is string
-        && data.appStoreUrl.size() >= 25
-        && data.appStoreUrl.size() <= 300
-        && data.appStoreUrl.matches('^https://apps\\.apple\\.com/.*$')
+        && data.appStoreUrl.size() >= 8
+        && data.appStoreUrl.size() <= 2048
+        && data.appStoreUrl.matches('^https?://[^\\s]+$')
         && data.versionNote is string
         && data.versionNote.size() >= 3
         && data.versionNote.size() <= 120

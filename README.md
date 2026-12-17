@@ -2,20 +2,24 @@
 
 A React + Vite + Tailwind CSS + Firebase web application for GCB Bank PLC featuring Personal & Business banking navigation, App Store & Google Play download showcase, October 2026 tariff notices, indicative FX converter, searchable branch/ATM directory, PDF document library, and Live Chat with customer support & verified admin management.
 
-## Deploying to GitHub Pages
+## Deploying to GitHub Pages (Deploy from a Branch)
 
-This repository is pre-initialized on `main` and preconfigured with `.github/workflows/deploy.yml` and dynamic base-path Vite builds (`vite.config.ts`).
+This repository includes a pre-built production bundle inside the `/docs` folder (with relative `./` asset paths, `.nojekyll`, and `404.html`) so you can publish directly using GitHub Pages **Deploy from a branch**.
 
-1. **Create an Empty GitHub Repository & Push**
+1. **Push to GitHub**
    ```bash
+   git init -b main
+   git add .
+   git commit -m "Deploy GCB Bank PLC app to GitHub Pages"
    git remote add origin https://github.com/<your-username>/<your-repo>.git
    git push -u origin main
    ```
 
-2. **Turn On GitHub Pages**
+2. **Turn On GitHub Pages (Deploy from a Branch)**
    - Open your GitHub repository → **Settings → Pages**.
-   - Under **Build and deployment → Source**, choose **GitHub Actions**.
-   - If the first workflow ran before Pages was enabled, open the **Actions** tab → **Deploy to GitHub Pages** → **Re-run all jobs** (or **Run workflow**). Every push to `main` builds and publishes `./dist` automatically.
+   - Under **Build and deployment → Source**, choose **Deploy from a branch**.
+   - Select Branch: **`main`** and Folder: **`/docs`**, then click **Save**.
+   - Whenever you edit code later, run `npm run build` (which automatically updates `/docs`), commit, and push to `main`.
 
 3. **Authorize Your GitHub Pages Domain in Firebase**
    - Open the [Firebase Console](https://console.firebase.google.com/project/gen-lang-client-0768042086/authentication/settings).

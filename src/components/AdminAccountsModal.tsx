@@ -1,10 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
+import { deleteDoc, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import {
   AlertCircle,
   BadgeCheck,
   CheckCircle2,
   Clock,
+  ExternalLink,
+  Link2,
   LogIn,
   LogOut,
   MailCheck,
@@ -14,6 +17,7 @@ import {
   PlayCircle,
   Plus,
   RefreshCw,
+  RotateCcw,
   Search,
   ShieldAlert,
   ShieldCheck,
@@ -23,11 +27,20 @@ import {
 import {
   ADMIN_EMAIL,
   auth,
+  db,
+  handleFirestoreError,
+  OperationType,
   sendAdminPasswordReset,
   sendAdminVerificationEmail,
   signInAdminWithEmail,
   signOutUser,
 } from '../firebase';
+import { MOBILE_APPS } from '../data/gcbData';
+import {
+  AppLinkOverride,
+  isValidDownloadUrl,
+  sanitizeDownloadHref,
+} from './AppDownloadSection';
 import {
   AdminManagedAccount,
   AdminMomoTransaction,
@@ -62,9 +75,10 @@ interface AdminAccountsModalProps {
     item: AdminMomoTransaction;
     nextStatus: TransactionStatus;
   }) => Promise<void>;
+  appOverrides?: Record<string, AppLinkOverride>;
 }
 
-type AdminTab = 'accounts' | 'momo' | 'banner';
+type AdminTab = 'accounts' | 'momo' | 'banner' | 'app-links';
 
 function formatBalance(currency: AdminManagedAccount['currency'], amount: number) {
   const sym = currency === 'GHS' ? 'GHS' : CURRENCY_SYMBOL[currency];
@@ -85,6 +99,7 @@ export function AdminAccountsModal({
   onUpdateServiceControls,
   onFetchMomoWithdrawals,
   onUpdateMomoStatus,
+  appOverrides = {},
 }: AdminAccountsModalProps) {
   const [user, setUser] = useState<User | null>(auth.currentUser);
   const [adminEmailInput, setAdminEmailInput] = useState('');
@@ -130,6 +145,43 @@ export function AdminAccountsModal({
     serviceControls.bannerSeverity
   );
   const [savingControls, setSavingControls] = useState(false);
+
+  // App Download Links drafts
+  const [selectedLinkAppId, setSelectedLinkAppId] = useState<'gcb-mobile' | 'g-money'>(
+    'gcb-mobile'
+  );
+  const [appPlayDraft, setAppPlayDraft] = useState('');
+  const [appIosDraft, setAppIosDraft] = useState('');
+  const [appNoteDraft, setAppNoteDraft] = useState('');
+  const [savingAppLinks, setSavingAppLinks] = useState(false);
+
+  const selectedBaseApp =
+    MOBILE_APPS.find((app) => app.id === selectedLinkAppId) ?? MOBILE_APPS[0];
+  const selectedAppOverride = appOverrides[selectedLinkAppId];
+
+  useEffect(() => {
+    setAppPlayDraft(
+      sanitizeDownloadHref(
+        selectedAppOverride?.googlePlayUrl,
+        selectedBaseApp.googlePlayUrl
+      )
+    );
+    setAppIosDraft(
+      sanitizeDownloadHref(
+        selectedAppOverride?.appStoreUrl,
+        selectedBaseApp.appStoreUrl
+      )
+    );
+    setAppNoteDraft(selectedAppOverride?.versionNote || selectedBaseApp.versionNote);
+  }, [
+    selectedLinkAppId,
+    selectedAppOverride?.googlePlayUrl,
+    selectedAppOverride?.appStoreUrl,
+    selectedAppOverride?.versionNote,
+    selectedBaseApp.googlePlayUrl,
+    selectedBaseApp.appStoreUrl,
+    selectedBaseApp.versionNote,
+  ]);
 
   useEffect(() => {
     setMomoPausedDraft(serviceControls.momoPaused);
@@ -780,7 +832,7 @@ export function AdminAccountsModal({
               <div
                 role="tablist"
                 aria-label="Admin sections"
-                className="grid grid-cols-1 sm:grid-cols-3 gap-1.5 bg-neutral-200/80 p-1.5 rounded-2xl"
+                className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-1.5 bg-neutral-200/80 p-1.5 rounded-2xl"
               >
                 <button
                   type="button"
@@ -809,7 +861,7 @@ export function AdminAccountsModal({
                 >
                   <Smartphone className="w-4 h-4 text-[#B45309]" />
                   <span>
-                    MoMo &amp; Pending Queue ({pendingMomoCount})
+                    MoMo Queue ({pendingMomoCount})
                   </span>
                 </button>
                 <button
@@ -825,8 +877,22 @@ export function AdminAccountsModal({
                 >
                   <Megaphone className="w-4 h-4 text-[#B45309]" />
                   <span>
-                    Dashboard Banner {serviceControls.bannerEnabled ? '(Live)' : ''}
+                    Banner {serviceControls.bannerEnabled ? '(Live)' : ''}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'app-links'}
+                  onClick={() => setActiveTab('app-links')}
+                  className={`min-h-[44px] px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors ${
+                    activeTab === 'app-links'
+                      ? 'bg-white text-neutral-950 shadow-xs'
+                      : 'text-neutral-700 hover:text-neutral-950'
+                  }`}
+                >
+                  <Link2 className="w-4 h-4 text-[#B45309]" />
+                  <span>App Links</span>
                 </button>
               </div>
 
@@ -1460,6 +1526,226 @@ export function AdminAccountsModal({
                     </div>
                   </div>
                 </div>
+              )}
+
+              {/* ==================== TAB 4: APP DOWNLOAD LINKS ==================== */}
+              {activeTab === 'app-links' && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    if (!user || !isVerifiedAdmin) return;
+                    setFeedback(null);
+                    const cleanPlay = appPlayDraft.trim();
+                    const cleanIos = appIosDraft.trim();
+                    const cleanNote = appNoteDraft.trim();
+
+                    if (!isValidDownloadUrl(cleanPlay)) {
+                      setFeedback({
+                        type: 'error',
+                        text: 'Android download link must be a valid http:// or https:// URL (8–2048 characters).',
+                      });
+                      return;
+                    }
+                    if (!isValidDownloadUrl(cleanIos)) {
+                      setFeedback({
+                        type: 'error',
+                        text: 'iOS download link must be a valid http:// or https:// URL (8–2048 characters).',
+                      });
+                      return;
+                    }
+                    if (cleanNote.length < 3 || cleanNote.length > 120) {
+                      setFeedback({
+                        type: 'error',
+                        text: 'Release / compatibility note must be 3–120 characters.',
+                      });
+                      return;
+                    }
+
+                    setSavingAppLinks(true);
+                    const path = `app_links/${selectedLinkAppId}`;
+                    try {
+                      await setDoc(doc(db, 'app_links', selectedLinkAppId), {
+                        appId: selectedLinkAppId,
+                        googlePlayUrl: cleanPlay,
+                        appStoreUrl: cleanIos,
+                        versionNote: cleanNote,
+                        updatedBy: user.uid,
+                        updatedAt: serverTimestamp(),
+                      });
+                      setFeedback({
+                        type: 'success',
+                        text: `Updated download links for ${selectedBaseApp.name}.`,
+                      });
+                    } catch (err) {
+                      handleFirestoreError(err, OperationType.WRITE, path);
+                    } finally {
+                      setSavingAppLinks(false);
+                    }
+                  }}
+                  className="bg-white border border-neutral-200 rounded-2xl p-4 sm:p-5 space-y-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h3 className="font-display text-sm sm:text-base font-bold text-neutral-950">
+                        App Download Links Manager
+                      </h3>
+                      <p className="text-xs text-neutral-600 mt-0.5">
+                        Use any valid <span className="font-mono">http://</span> or{' '}
+                        <span className="font-mono">https://</span> URL (store page, direct download, TestFlight, or custom website) for Android &amp; iOS buttons across the site.
+                      </p>
+                    </div>
+
+                    <div className="inline-flex items-center gap-1 p-1 bg-neutral-100 rounded-xl border border-neutral-200">
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLinkAppId('gcb-mobile')}
+                        className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                          selectedLinkAppId === 'gcb-mobile'
+                            ? 'bg-[#43525E] text-white'
+                            : 'text-neutral-700 hover:text-neutral-950'
+                        }`}
+                      >
+                        GCB Mobile App
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedLinkAppId('g-money')}
+                        className={`min-h-[38px] px-3 py-1.5 rounded-lg text-xs font-bold transition-colors ${
+                          selectedLinkAppId === 'g-money'
+                            ? 'bg-[#43525E] text-white'
+                            : 'text-neutral-700 hover:text-neutral-950'
+                        }`}
+                      >
+                        G-Money Wallet
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    <div>
+                      <label
+                        htmlFor="modal-admin-play-url"
+                        className="block text-xs font-semibold text-neutral-800 mb-1"
+                      >
+                        Android Download Link (Google Play or Any Link)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="modal-admin-play-url"
+                          type="url"
+                          value={appPlayDraft}
+                          onChange={(e) => setAppPlayDraft(e.target.value)}
+                          placeholder="https://example.com/gcb-mobile-android"
+                          maxLength={2048}
+                          className="flex-1 min-h-[44px] px-3 py-2 bg-white border border-neutral-300 rounded-xl text-xs font-mono text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#F5B316]"
+                        />
+                        {isValidDownloadUrl(appPlayDraft) && (
+                          <a
+                            href={appPlayDraft.trim()}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[44px] px-3 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl inline-flex items-center gap-1 text-xs font-semibold shrink-0"
+                            title="Test Android link"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Test</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="modal-admin-ios-url"
+                        className="block text-xs font-semibold text-neutral-800 mb-1"
+                      >
+                        iOS Download Link (App Store or Any Link)
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="modal-admin-ios-url"
+                          type="url"
+                          value={appIosDraft}
+                          onChange={(e) => setAppIosDraft(e.target.value)}
+                          placeholder="https://example.com/gcb-mobile-ios"
+                          maxLength={2048}
+                          className="flex-1 min-h-[44px] px-3 py-2 bg-white border border-neutral-300 rounded-xl text-xs font-mono text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#F5B316]"
+                        />
+                        {isValidDownloadUrl(appIosDraft) && (
+                          <a
+                            href={appIosDraft.trim()}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="min-h-[44px] px-3 py-2 bg-neutral-100 hover:bg-neutral-200 text-neutral-800 rounded-xl inline-flex items-center gap-1 text-xs font-semibold shrink-0"
+                            title="Test iOS link"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Test</span>
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="modal-admin-version-note"
+                        className="block text-xs font-semibold text-neutral-800 mb-1"
+                      >
+                        Release / Compatibility Note
+                      </label>
+                      <input
+                        id="modal-admin-version-note"
+                        type="text"
+                        value={appNoteDraft}
+                        onChange={(e) => setAppNoteDraft(e.target.value)}
+                        maxLength={120}
+                        className="w-full min-h-[44px] px-3 py-2 bg-white border border-neutral-300 rounded-xl text-xs text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#F5B316]"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-neutral-100 flex flex-wrap items-center justify-between gap-2.5">
+                    {selectedAppOverride ? (
+                      <button
+                        type="button"
+                        disabled={savingAppLinks}
+                        onClick={async () => {
+                          if (!isVerifiedAdmin) return;
+                          setSavingAppLinks(true);
+                          setFeedback(null);
+                          const path = `app_links/${selectedLinkAppId}`;
+                          try {
+                            await deleteDoc(doc(db, 'app_links', selectedLinkAppId));
+                            setFeedback({
+                              type: 'success',
+                              text: `Restored default download links for ${selectedBaseApp.name}.`,
+                            });
+                          } catch (err) {
+                            handleFirestoreError(err, OperationType.DELETE, path);
+                          } finally {
+                            setSavingAppLinks(false);
+                          }
+                        }}
+                        className="min-h-[44px] px-3.5 py-2 bg-white hover:bg-neutral-100 border border-neutral-300 text-neutral-800 text-xs font-semibold rounded-xl inline-flex items-center gap-1.5"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                        <span>Reset to Default Links</span>
+                      </button>
+                    ) : (
+                      <span className="text-xs text-neutral-500">
+                        Using built-in default links for {selectedBaseApp.name}.
+                      </span>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={savingAppLinks}
+                      className="min-h-[44px] px-4 py-2 bg-[#F5B316] hover:bg-[#E0A10B] text-neutral-950 text-xs font-bold rounded-xl disabled:opacity-60"
+                    >
+                      {savingAppLinks ? 'Saving Links...' : 'Save Download Links'}
+                    </button>
+                  </div>
+                </form>
               )}
             </>
           )}
