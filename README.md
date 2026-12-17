@@ -2,24 +2,17 @@
 
 A React + Vite + Tailwind CSS + Firebase web application for GCB Bank PLC featuring Personal & Business banking navigation, App Store & Google Play download showcase, October 2026 tariff notices, indicative FX converter, searchable branch/ATM directory, PDF document library, and Live Chat with customer support & verified admin management.
 
-## Deploying to GitHub Pages (Deploy from a Branch)
+## Deploying to GitHub Pages (Automatic via GitHub Actions)
 
-This repository includes a pre-built production bundle inside the `/docs` folder (with relative `./` asset paths, `.nojekyll`, and `404.html`) so you can publish directly using GitHub Pages **Deploy from a branch**.
+This repository includes `.github/workflows/deploy.yml`, which automatically installs dependencies, runs TypeScript checks, builds the Vite bundle (`dist/`), and deploys it to GitHub Pages on every push to `main`.
 
-1. **Push to GitHub**
-   ```bash
-   git init -b main
-   git add .
-   git commit -m "Deploy GCB Bank PLC app to GitHub Pages"
-   git remote add origin https://github.com/<your-username>/<your-repo>.git
-   git push -u origin main
-   ```
+1. **Push / Sync to GitHub**
+   - Push or sync your repository to `main` (including `.github/workflows/deploy.yml`).
 
-2. **Turn On GitHub Pages (Deploy from a Branch)**
+2. **Turn On GitHub Pages (GitHub Actions)**
    - Open your GitHub repository → **Settings → Pages**.
-   - Under **Build and deployment → Source**, choose **Deploy from a branch**.
-   - Select Branch: **`main`** and Folder: **`/docs`**, then click **Save**.
-   - Whenever you edit code later, run `npm run build` (which automatically updates `/docs`), commit, and push to `main`.
+   - Under **Build and deployment → Source**, choose **GitHub Actions**.
+   - Every push to `main` (or a manual run from the **Actions** tab → **Deploy to GitHub Pages** → **Run workflow**) will automatically build and publish the live site.
 
 3. **Authorize Your GitHub Pages Domain in Firebase**
    - Open the [Firebase Console](https://console.firebase.google.com/project/gen-lang-client-0768042086/authentication/settings).
